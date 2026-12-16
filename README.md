@@ -1,6 +1,7 @@
 <div align=&quot;center&quot;>
 
-<img src=&quot;PreySense.Frontend/appicon.ico&quot; alt=&quot;PreySense PHN16-72 Edition&quot; width=&quot;76&quot; height=&quot;76&quot;>
+<img width="1410" height="885" alt="image" src="https://github.com/user-attachments/assets/d9c62ba8-f727-4c36-ab4e-3146c5e00953" />
+
 
 # PreySense (PHN16-72 Custom Edition)
 
