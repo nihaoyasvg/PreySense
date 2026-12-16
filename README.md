@@ -1,126 +1,100 @@
-<div align="center">
+&lt;div align=&quot;center&quot;&gt;
 
-<img src="PreySense.Frontend/appicon.svg" alt="PreySense" width="76" height="76">
+&lt;img src=&quot;PreySense.Frontend/appicon.ico&quot; alt=&quot;PreySense PHN16-72 Edition&quot; width=&quot;76&quot; height=&quot;76&quot;&gt;
 
-# PreySense
+# PreySense (PHN16-72 Custom Edition)
 
-**A lightweight, native alternative to Acer PredatorSense.**
+**A lightweight, single-window customization of [PreySense v3.4.5](https://github.com/hammadzaigham/PreySense) tailored for the Acer Predator Helios Neo 16 (PHN16-72).**
 
-Performance tuning, cooling, lighting, game profiles, and hardware monitoring in one portable Windows application.
+**English** · [简体中文](https://www.google.com/search?q=README.zh-CN.md)
 
-[**Download PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [User Guide](docs/user-guide/README.md) · [Release Notes](https://github.com/hammadzaigham/PreySense/releases) · [Documentation](docs/README.md)
 
-[![Latest release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release)](https://github.com/hammadzaigham/PreySense/releases/latest)
-![Windows x64](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)
-![.NET](https://img.shields.io/badge/.NET-10-512BD4)
-[![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
 
-<img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="450">
 
-</div>
 
-## Getting started
 
-PreySense is developed and tested primarily on the **Acer Predator Helios Neo 16S AI (PHN16S-71)**, with verified support across additional Predator and Nitro models. Controls appear automatically based on your detected hardware and firmware.
 
-1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows 10 or 11 (x64).
-2. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and place it in a permanent, writable local folder.
-3. Close PredatorSense or NitroSense before launching PreySense so they do not compete over hardware controls. Optional [OEM service helpers](docs/scripts/) are included if needed.
-4. Run PreySense as administrator for driver- and firmware-backed tuning, fan control, and diagnostics.
+&lt;/div&gt;
 
-No installer is required. Settings live in `preysense.json` beside `PreySense.exe`, and logs live in `preysense.log`. Closing the dashboard keeps PreySense running in the system tray; use **Quit** from the tray menu or **Quit PreySense** in Settings to exit cleanly.
+---
 
-> See the [User Guide](docs/user-guide/README.md) for detailed feature instructions and the [latest release notes](https://github.com/hammadzaigham/PreySense/releases/latest) for what is included in the current downloadable build.
+## About This Fork & AI Co-Design
 
-## Features
+- **Upstream Project**: Forked from [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense) (`v3.4.5`, licensed under `GPL-3.0`).
+- **AI Co-Design**: The single-window UI redesign, PHN16-72 hardware & lighting protocol fixes, bilingual localization, and CPU/memory optimizations in this fork were co-designed and implemented with **Google Gemini**, then iteratively built and verified on a physical **Acer Predator Helios Neo 16 (PHN16-72)**.
 
-- **Performance & Power:** Eco, Quiet, Balanced, Performance, and Turbo modes (as supported by power source and firmware), per-mode CPU PL1/PL2/Tau and thermal limits, GPU power cap, GPU MUX / NVIDIA Advanced Optimus switching, and verified AC adapter power presets.
-- **Cooling:** Per-mode **Auto**, **Max**, and **Custom** fan control with Software linear curves (configurable hysteresis and decrease delay), native Firmware EC curves + Advanced Stage Editor on verified hardware, and zero-RPM support where supported.
-- **Lighting & Personalization:** Per-key, 4-zone, and 3-zone RGB keyboards, light bars, cover logos, and mode keys with dynamic effects, audio-reactive modes, reactive typing, and per-mode palettes; nine application themes (Graphite default) and seven UI languages.
-- **Display & Battery:** Display refresh-rate switching with optional automatic 60 Hz on battery for the built-in panel, LCD Overdrive, 80% battery charge limit, USB power-off charging cutoffs, and firmware battery calibration.
-- **Games & Overlay:** Automatic game discovery (Steam, Epic, GOG, Xbox, and custom folders), controller-friendly Game Launcher, automatic per-game performance/fan profiles with session-exit restoration, and a customizable always-on-top performance overlay.
-- **Diagnostics:** Built-in Hardware Diagnostics window with sanitized Markdown report export.
+---
 
-## Screenshots
+## Target Hardware & Verified Environment
 
-<details>
-<summary>View screenshots (Dashboard, Fans, Games, Lighting, Overlay, Themes)</summary>
+This fork is specifically tuned and tested for the **Acer Predator Helios Neo 16 (PHN16-72)** (other Predator and Nitro laptops using Acer WMI and `AcerLightingService` may also benefit):
 
-| Software fan curve | Firmware fan curve | Advanced Stage Editor |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.4.3/Fans-Software-Custom.png" alt="Software fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Firmware.png" alt="Firmware fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
-
-| Games | Game Launcher | Game Tuning |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
-
-| Lighting Studio | Effect Gallery | Custom Animations |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting.png" alt="Unified Lighting Studio with live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Searchable Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
-
-| Static & Zone Control | Turbo Key | Cover Logo |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.5/Lighting-Turbo-Key.png" alt="Unified Turbo Key editor and live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Unified Cover Logo editor and Predator emblem preview" width="260"> |
-
-| Hardware tuning | Hardware Diagnostics | Graphite / Light / Glass / Predator |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
-
-| Performance overlay | Overlay settings | |
-| :---: | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Performance overlay" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay settings" width="260"> | |
-
-</details>
-
-## Hardware compatibility
-
-PreySense detects your laptop model, BIOS/EC versions, and firmware interfaces before enabling low-level controls. Read-only diagnostics are often available even when firmware writes remain safely gated.
-
-| Model | Verified Capabilities |
+| Component | Verified Hardware / Environment |
 | --- | --- |
-| **Predator PHN16S-71** | Primary reference platform: Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/thermal tuning, AC adapter presets, lighting, display, and diagnostics. |
-| **Predator PHN16-73** | Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/thermal tuning, lighting, and read-only adapter diagnostics. |
-| **Predator PHN16-71** | Firmware & Software fan curves, Advanced Stage Editor, power tuning, and diagnostics. |
-| **Predator PH16-71 / PH18-71** | Shared Firmware & Software fan curves, Advanced Stage Editor, power tuning, and AC adapter presets (`PH18-71` physical write validation pending). |
-| **Predator PH16-73** | Turbo/AC Firmware & Software fan control, zero-RPM, and adapter presets; remaining modes stay safely gated until validated. |
-| **Predator PT314-51s** | Auto/Max fan control, 3-zone EC RGB, Turbo hotkey, 4-mode tuning, battery calibration, and display switching (ROM-only curves; custom curves stay gated). |
-| **Other Predator & Nitro models** | Capability-based support for compatible WMI modes, lighting, power limits, battery controls, and display refresh rates. |
+| Laptop / Motherboard | **Acer Predator PHN16-72** (`EQE_RTX`) |
+| BIOS / EC Firmware | `V1.16` / `1.14` |
+| CPU / GPU | Intel Core i5-14500HX / Intel UHD Graphics + NVIDIA GeForce RTX 4060 Laptop GPU |
+| OS / Runtime | Windows 11 x64 / .NET 10 Desktop Runtime |
+| Lighting Hardware | 4-Zone RGB Keyboard (`ENEK5130`) + Rear Lid Predator Logo RGB (`AcerECLogoLED Device`) |
+| Display MUX | Traditional Hardware MUX (**Auto** & **dGPU Only**, reboot required) |
+| Fan Layout | Left = CPU Fan / Right = GPU Fan (independent Auto / Max WMI control) |
 
-See the [Hardware Compatibility Matrix](docs/hardware/compatibility-matrix.md) for exact firmware hashes, supported variants, and open blockers.
+---
 
-## Reporting issues & hardware evidence
+## Key Differences from Upstream PreySense v3.4.5
 
-- **Bug reports & feature requests:** Check [existing issues](https://github.com/hammadzaigham/PreySense/issues) and open an issue with your laptop model, PreySense version, BIOS/EC version, and steps to reproduce.
-- **Unsupported hardware / new model requests:** Download [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip), run `Collect-HardwareReport.ps1` as Administrator, review `SUMMARY.md` and the ZIP for personal data, and attach the report to a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml). See the [Hardware Probe User Guide](tools/hardware-research/USER-GUIDE.md).
+### 1. Single-Window UI & Usability Redesign
+- **Compact Unified Window (`940 × 590`)**: Consolidates all 7 separate upstream pop-out windows (Overview, Battery, Tuning, Fans, Lighting, Games, Overlay, Settings) into embedded pages navigated via a `154px` left sidebar, with click-outside auto-hide disabled.
+- **Redesigned Predator-Style App Icon**: Replaces `appicon.ico` with a custom obsidian metallic shield and glowing cyan Predator crest (7 transparent resolutions from `16×16` to `256×256`).
+- **Adaptive GPU Mode Tiles & Live Status Bar**: Automatically hides unsupported NVIDIA Advanced Optimus (DDS) tiles (`Optimus` / `dGPU` / `iGPU Only`) on traditional MUX hardware, leaving a clean **Auto** + **dGPU Only** layout with live status feedback and localized restart confirmation dialogs.
+- **Battery GPU Mode Switching Unlocked**: Sets `DisableGpuModeOnBattery` to `false` by default (matching official Acer PredatorSense behavior; the optional lock toggle remains available in Settings).
 
-## Build from source
+### 2. Streamlined English & Simplified Chinese Localization
+- Keeps **English (`en-US`)** and **Simplified Chinese (`zh-CN`)** only, with uniform CJK font weights and smaller satellite resource output.
+- Fully localizes 160+ Lighting Studio effects, Effect Gallery categories, typing overlays, animation templates, GPU MUX dialogs, and status feedback messages.
+- Fixes case-sensitive lookup misses and ambiguous labels in the Cover Logo mode dropdown: renames `"Mode"` to **Follow Power Mode** (`跟随性能模式`), localizes uppercase `AcerLightingService` modes (`STATIC`, `BREATHING`, `NEON`, etc.), and refreshes the dropdown live on language switch.
 
-Requirements: Windows x64, PowerShell, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and Python 3.12+ (for Probe tests).
+### 3. PHN16-72 Hardware & Lighting Fixes
+- **Independent Left (CPU) / Right (GPU) Fan Controls**: Clearly labels physical fan placement and supports independent Auto / Max toggling via Acer WMI bitmasks.
+- **Fixed 2–3 Minute Keyboard Lighting Delay**: Checks specifically for a keyboard lighting sink (`ZoneKeyboard` / `PerKeyKeyboard`), forces output enabled, wakes the render thread immediately, and restores brightness to `100%` if it was `0%`.
+- **Full Rear Cover Logo (`AcerECLogoLED Device`) Fix**:
+  - Hides the redundant `Direct` entry on single-LED Cover Logo hardware when `STATIC` is present.
+  - Fixes brightness scaling to `0` and ensures LED color buffers are written via `SetDeviceLedsAsync` so `STATIC`, `BREATHING`, and `NEON` illuminate reliably.
+  - Fixes **Follow Power Mode** so it uses `STATIC` instead of the non-lighting `Direct` stub on `AcerECLogoLED Device`.
+  - Fixes **Sync with Keyboard** by resolving modes by name (`Static` / `Breathing` / `Neon`) against the device's actual mode list instead of hardcoded legacy HID IDs (`2/4/5`), and keeps syncing active during software effects.
+  - Defaults `BacklightTimeoutSeconds` to **`0` (Always On)** for fresh configs so PHN16-72 firmware's 30-second timeout does not turn off the rear lid logo.
+
+### 4. CPU, Memory & Codebase Optimizations (`V3.4.5.13`)
+- **75% Lower Lighting Loop CPU Usage on 4-Zone Keyboards**: `UnifiedLightingEngine` automatically caps its render loop to the active sink's `MaxTargetFps` (`15 FPS` on PHN16-72's 4-zone keyboard instead of spinning at `60 FPS` and dropping 75% of frames).
+- **Lighter UI Preview & Polling Overhead**: Lowers Lighting preview, Cover Logo preview, and Effect Gallery thumbnail timers to `Background` priority (`20 FPS` / `12.5 FPS`); relaxes Battery page EC/WMI polling from `2s` to `3s`.
+- **Aggressive Tray Memory Reclaim**: Unloads the active embedded page when hidden to tray, clears game artwork, color wheel, and effect thumbnail pixel-map caches, runs LOH compaction + working-set trim, and enables `TieredCompilation`, `TieredPGO`, `ServerGarbageCollection=false`, and `RetainVMGarbageCollection=false`.
+- **Dead-Code Cleanup**: Removes unused legacy multi-window helper methods left in `MainWindow.xaml.cs`.
+
+---
+
+## Getting Started
+
+1. Install the [.NET 10 Desktop Runtime (x64)](https://www.google.com/search?q=https%3A%2F%2Fdotnet.microsoft.com%2Fdownload%2Fdotnet%2F10.0) on Windows 10/11 (x64).
+2. Download the latest release (**`V3.4.5.13`** recommended) from the **Releases** page and extract it to a writable folder.
+3. Close official Acer PredatorSense before launching PreySense. To control the rear lid logo, ensure the Windows service **`AcerLightingService`** is running.
+4. Run `PreySense.exe` as **Administrator** for full WMI tuning, fan control, and hardware diagnostics.
+5. If your rear lid logo turns off after 30 seconds, open **Lighting Settings** (top right) and set the backlight timeout to **0 (Always On)**.
+
+---
+
+## Build from Source
+
+Requirements: Windows 10/11 x64, PowerShell, and the [.NET 10 SDK](https://www.google.com/search?q=https%3A%2F%2Fdotnet.microsoft.com%2Fdownload%2Fdotnet%2F10.0).
 
 ```powershell
-git clone https://github.com/hammadzaigham/PreySense.git
-cd PreySense
-
-# Build the portable application (outputs dist\PreySense.exe)
-powershell -NoProfile -ExecutionPolicy Bypass -File .github\publish.ps1
-
-# Run automated tests
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s
-python -m unittest discover -s tools/hardware-research -p "test_*.py"
+# Run from the repository root to build portable dist\PreySense.exe
+powershell -ExecutionPolicy Bypass -File .\.github\publish.ps1
 ```
 
-Contributors: read the [Developer Documentation](docs/developer/README.md), [Architecture Overview](docs/developer/architecture.md), and [Adding Hardware Support](docs/developer/adding-hardware-support.md).
+---
 
 ## Acknowledgments
 
-- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) and contributors (`GPL-3.0-or-later`) — software lighting engine, 120+ effects, WASAPI loopback audio spectrum & beat detection, cell-only typing hook, physical layout geometry, and JSON animation/profile system.
-- **[TrueSense](https://github.com/Order52/truesense)** (`MIT`) — `PH16-71` per-key cell map (`KeyMap.cs`, via RaptorSense).
-- **[Faxcon](https://github.com/Faxcon)** — research into Acer firmware-enforced adapter power limits and ACTP, including [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock).
-- **[Lucide](https://github.com/lucide-icons/lucide)** — application icon geometry.
-- Everyone who has contributed diagnostic reports, testing, feedback, and code.
-
-## License
-
-Beginning with **v3.4.5**, PreySense is free and open-source software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Prior public releases (v3.4.3 and earlier) remain licensed under the MIT License as originally published.
-
-PreySense is an independent project and is not affiliated with Acer.
+- Upstream project: [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense)
+- Lighting engine & effects: [RaptorSense](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Faaronparayil%2FRaptorSense) (`GPL-3.0-or-later`)
+- See [THIRD\_PARTY\_NOTICES.md](https://www.google.com/search?q=THIRD_PARTY_NOTICES.md) and [LICENSE](https://www.google.com/search?q=LICENSE) for full upstream attributions.
