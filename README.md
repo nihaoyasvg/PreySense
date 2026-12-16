@@ -1,6 +1,6 @@
-&lt;div align=&quot;center&quot;&gt;
+<div align=&quot;center&quot;>
 
-&lt;img src=&quot;PreySense.Frontend/appicon.ico&quot; alt=&quot;PreySense PHN16-72 Edition&quot; width=&quot;76&quot; height=&quot;76&quot;&gt;
+<img src=&quot;PreySense.Frontend/appicon.ico&quot; alt=&quot;PreySense PHN16-72 Edition&quot; width=&quot;76&quot; height=&quot;76&quot;>
 
 # PreySense (PHN16-72 Custom Edition)
 
@@ -14,7 +14,7 @@
 
 
 
-&lt;/div&gt;
+</div>
 
 ---
 
