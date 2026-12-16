@@ -6,7 +6,7 @@
 
 **A lightweight, single-window customization of [PreySense v3.4.5](https://github.com/hammadzaigham/PreySense) tailored for the Acer Predator Helios Neo 16 (PHN16-72).**
 
-**English** · [简体中文](https://www.google.com/search?q=README.zh-CN.md)
+**English** · [简体中文](./README.zh-CN.md)
 
 
 

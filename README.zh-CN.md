@@ -6,7 +6,7 @@
 
 **基于开源 [PreySense v3.4.5](https://github.com/hammadzaigham/PreySense) 深度定制的轻量化 Acer PredatorSense 替代工具**
 
-[English](README.md) · **简体中文**
+[English](./README.md) · **简体中文**
 
 
 
