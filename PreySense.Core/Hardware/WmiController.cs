@@ -226,7 +226,7 @@ namespace PreySense.Helpers
 
         internal EnekRgbClient EnekRgbClient => _enekRgbClient.Value;
 
-        internal void ResetKeyboardLightingTransport()
+        public void ResetKeyboardLightingTransport()
         {
             if (_enekRgbClient.IsValueCreated)
                 _enekRgbClient.Value.ForceReconnect();
