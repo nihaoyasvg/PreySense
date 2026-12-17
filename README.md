@@ -48,7 +48,7 @@ This fork is specifically tuned and tested for the **Acer Predator Helios Neo 16
 | --- | --- | --- |
 | **Window Architecture** | Compact main strip that launches 7 separate pop-out windows (Battery, Tuning, Fans, Lighting, Games, Overlay, Settings) | **Unified single window (`940 × 590`)** with a `154px` left sidebar; every page is embedded with zero pop-out clutter |
 | **Window Stacking & Dragging** | Forced `Topmost`, click-outside auto-hide flyout behavior, and strict monitor-edge clamping | **Standard desktop window behavior**: `Topmost` removed so other apps can cover it normally, and screen-edge clamping relaxed so you can drag it half off-screen like File Explorer |
-| **Language Switching** | Multi-language selector buried in Settings | Focused **English / Simplified Chinese** with an instant **`EN / 中文` toggle in the top-right title bar** |
+| **Language Support** | English-only UI | Added full **Simplified Chinese (`zh-CN`) & English (`en-US`)** bilingual support with an instant **`EN / 中文` toggle in the top-right title bar** |
 | **Backlight Wake Source** | Any keyboard input wakes the laptop's built-in backlight | **Built-in laptop keyboard only** via Windows Raw Input (`ACPI#` filter); external USB/Bluetooth keyboards do not wake built-in lighting |
 | **Quiet / Eco Fan Modes** | Allows clicking other fan modes | **Locked to Auto with an in-app notice banner**, matching official PredatorSense behavior |
 | **Update Checking** | Checks upstream daily and shows generic "Update Available" | Defaults to **Never**; clearly labels upstream alerts as **Upstream Update Available** and adds a direct **Custom Edition Releases** link to this fork |
@@ -138,33 +138,124 @@ powershell -ExecutionPolicy Bypass -File .\.github\publish.ps1
 
 <a id="简体中文"></a>
 
-## 简体中文
+## 关于本分支与 AI 协同设计
 
-### 项目说明与 AI 协同设计
-- **上游项目**：本仓库 Fork 自 [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense)（`v3.4.5`，沿用 `GPL-3.0` 开源协议）。
-- **AI 协同设计**：本定制版的单窗口重构、常规桌面窗口交互、PHN16-72 硬件与灯光修复、中英双语本地化、WMI/EC 实机实验及 CPU/内存优化由 **Google Gemini** 协同设计与实现，并在实机 **Acer Predator Helios Neo 16 (PHN16-72)** 上完成多轮验证。
+- **上游项目**：本仓库 Fork 自 [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense)（`v3.4.5`，沿用上游 `GPL-3.0` 开源协议）。
+- **AI 协同设计**：本定制版的单窗口 UI 重构、常规桌面窗口交互、PHN16-72 硬件与灯光协议修复、中英双语本地化、WMI/EC 实机实验以及 CPU/内存优化，均由 **Google Gemini** 协同设计与实现，并在实机 **Acer Predator Helios Neo 16 (PHN16-72)** 上完成多轮构建与验证。
 
-### 与原版在界面与操作上的主要区别
-- **单窗口一体化布局（`940 × 590`）**：将原版 7 个分散弹窗整合为左侧 `154px` 导航栏嵌入式页面，切换不弹窗，且关闭点击外部自动隐藏。
-- **常规桌面窗口体验（`v1.14`）**：取消强制置顶（`Topmost`）并解除拖动时的屏幕边缘硬限制，其他窗口可正常覆盖在它上面，也可像系统文件夹一样拖到屏幕边沿只露出一半。
-- **精简双语与一键切换**：仅保留英文与简体中文，完整汉化 160+ 灯光特效与硬件提示，窗口右上角支持一键实时切换 `EN / 中文`，并更换黑曜石盾徽图标。
-- **外接键盘与内置键盘灯光隔离（`v1.14`）**：通过 Windows Raw Input 过滤 `ACPI#` 内置键盘，使用外接 USB / 蓝牙键盘打字时不再误唤醒笔记本背光与顶盖 Logo。
-- **30 秒自动熄灯 + 睡眠唤醒自愈（`v1.14`）**：内置键盘 30 秒无操作自动熄灯（若留有 `AcerLightingService` 则顶盖 Logo 同步联动）；休眠唤醒后自动重连键盘灯效通道，遇到四区背光异常全黑时自动恢复默认青色（`#00AEC7`）。
-- **风扇独立控制与安静/节能锁定**：明确标注左 CPU / 右 GPU 风扇独立 Auto/Max 控制；切至安静或节能模式时自动锁定为自动模式并显示提示条。
-- **更新入口区分（`v1.14`）**：默认将「检查更新」设为「从不」，原版提示明确标注为「原作者有可用更新」，并在设置页新增「本项目更新（定制版）」入口直达本仓库 Releases。
-- **深度性能与内存优化**：四分区键盘渲染帧率对齐硬件上限 `15 FPS`（后台渲染降载 75%）、预览与电池轮询降载、托盘隐藏深度内存回收。
+---
 
-### 实机硬件实验与不可用功能说明
-在 **PHN16-72（BIOS V1.16 / EC 1.14）** 上完成了原厂 5 档转速基线对比、彻底卸载原厂服务后的纯净验证，以及 PowerShell 直调官方 Acer WMI `SetGamingFanSpeed` 阶梯测试（`20%` → `3225/2803 RPM`，`50%` → `4615/4225 RPM`，低于 40°C 自动 `0 RPM`）。由此确认以下硬件与系统限制：
-- **仁宝主板机型（如 PHN16-72）不支持自定义风扇曲线**：温控表写死在主板只读 EC ROM 中，WMI 百分比仅能向上提速，风扇仅支持 **自动 / 最大** 模式（广达主板机型如 PHN16-71 / PHN16-73 不受影响）。
-- **完全卸载原厂后，PHN16-72 安静模式转速略高于原厂**：无 `PSAgentSvc` 时维持默认约 `2027 / 1785 RPM`（40°C 以下自动 `0 RPM` 停转），而非原厂 `1863 / 1470 RPM`；出于硬件安全，不对未验证的 `EC 1.14` 盲写物理内存。
-- **完全卸载原厂后无顶盖 Logo 控制**：顶盖 Logo 依赖原厂 `AcerLightingService`。
-- **不支持单键独立 RGB（Per-Key RGB）**：仅支持四区 RGB 键盘机型。
+## 适配机型与实机验证环境
+
+本分支专门针对 **Acer Predator Helios Neo 16 (PHN16-72)** 实机调优与测试（其他使用 Acer WMI 和 `AcerLightingService` 的 Predator 与 Nitro 笔记本同样可参考使用）：
+
+| 项目 | 实机验证硬件 / 环境 |
+| --- | --- |
+| 机型 / 主板 | **Acer Predator PHN16-72** (`EQE_RTX` / Compal 仁宝 `JH63T` / `JH83T`) |
+| BIOS / EC 固件 | `V1.16` / `1.14`（仁宝 Compal ENE 8051 EC） |
+| 处理器 / 显卡 | Intel Core i5-14500HX / Intel UHD Graphics + NVIDIA GeForce RTX 4060 Laptop GPU |
+| 操作系统 / 运行时 | Windows 11 家庭版 23H2 (x64) / .NET 10 Desktop Runtime |
+| 灯光硬件 | 四分区 RGB 键盘（`ENEK5130`）+ 顶盖 Predator Logo RGB 灯（`AcerECLogoLED Device`） |
+| 风扇布局 | 左侧 = CPU 风扇 / 右侧 = GPU 风扇（支持独立 Auto / Max WMI 控制） |
+
+---
+
+## 界面与操作方式对比（定制版 vs. 原版 PreySense v3.4.5）
+
+| 对比维度 | 上游原版 PreySense v3.4.5 | 本定制版 (Custom Edition) |
+| --- | --- | --- |
+| **窗口架构** | 窄条主界面，点击各项功能会弹出 7 个独立子窗口（电池、调校、风扇、灯光、游戏、浮窗、设置） | **统一单窗口（`940 × 590`）** + 左侧 `154px` 导航栏，所有页面内嵌显示，告别杂乱弹窗 |
+| **窗口层级与拖动** | 强制置顶（`Topmost`）、点击窗口外部自动隐藏，且被严格锁死在屏幕边界内无法拖出 | **常规桌面窗口体验**：取消强制置顶，其他软件可正常覆盖在它上面；解除屏幕边缘限制，支持像系统文件夹一样拖到屏幕边缘外只露出一半 |
+| **语言支持** | 仅提供英文界面 | 新增完整 **简体中文（`zh-CN`）与英文（`en-US`）双语支持**，并在**标题栏右上角提供一键 `EN / 中文` 实时切换** |
+| **键盘背光唤醒源** | 任意键盘按键都会唤醒笔记本自带背光 | **仅笔记本内置键盘唤醒**（通过 Windows Raw Input 过滤 `ACPI#`），外接 USB / 蓝牙键盘打字不会误唤醒笔记本灯光 |
+| **安静 / 节能风扇模式** | 允许点选其他风扇模式 | **自动锁定为自动模式并显示界面提示条**，与官方 PredatorSense 逻辑保持一致 |
+| **检查更新机制** | 每日自动检查原作者更新，仅提示“有可用更新” | 默认改为 **从不（Never）**；原版更新提示明确标注为 **“原作者有可用更新”**，并在设置页新增直达本分支的 **“本项目更新（定制版）”** 入口 |
+
+---
+
+## 核心新增功能与技术改进
+
+### 1. 单窗口界面重构与桌面交互优化
+- **紧凑一体化单窗口（`940 × 590`）**：将主页、电池、调校、风扇、灯光、游戏、浮窗、设置全部整合进统一的侧边栏导航窗口，关闭点击外部自动隐藏。
+- **常规桌面窗口行为（`v1.14`）**：移除强制置顶（`Topmost`）及拖动时的屏幕边缘位置钳制，允许其他窗口正常覆盖，也可自由拖动至屏幕边缘外半隐藏。
+- **全新 Predator 风格应用图标**：替换 `appicon.ico` 为黑曜石金属盾徽 + 发光青色掠夺者纹章（包含 `16×16` 至 `256×256` 共 7 档透明底分辨率）。
+- **解锁电池模式显卡切换**：将 `DisableGpuModeOnBattery` 默认设为 `false`（与官方 PredatorSense 一致，离电时仍可切换显卡模式，设置页保留手动锁定开关）。
+- **清晰区分原作者与定制版更新入口（`v1.14`）**：自动检查更新默认设为 **从不**，原版更新提示更名为 **“原作者有可用更新”**，并在设置页新增 **“本项目更新（定制版）”** 按钮直达本仓库 Releases。
+
+### 2. 完整中英文双语本地化
+- 在英文（`en-US`）基础上新增完整的 **简体中文（`zh-CN`）** 本地化，统一中文字重排版，并在窗口右上角提供一键 `EN / 中文` 实时切换。
+- 完整汉化 160+ 灯光工作室特效、效果库分类、打字叠加层、动画模板、显卡切换弹窗与状态反馈消息。
+- 修复顶盖 Logo 模式下拉框大小写敏感导致的漏翻与歧义：将 `"Mode"` 更名为 **跟随性能模式**，完整翻译 `AcerLightingService` 大写模式名（`STATIC`、`BREATHING`、`NEON` 等），运行中切换语言即时刷新。
+
+### 3. PHN16-72 硬件、键盘与灯光专项修复
+- **内置键盘与外接键盘灯光隔离（`v1.14`）**：新增独立 Raw Input（`WM_INPUT` + `RIDEV_INPUTSINK`）监听，精准区分笔记本内置 `ACPI#` 键盘与外接 USB / 蓝牙键盘，外接键盘打字不再误唤醒笔记本背光或顶盖 Logo。
+- **30 秒无操作自动熄灯与顶盖 Logo 联动（`v1.14`）**：内置键盘 30 秒无操作自动熄灭背光，按下内置键盘按键即时唤醒（若系统保留 `AcerLightingService`，顶盖 Logo 同步联动）。
+- **休眠 / 睡眠唤醒 HID 重连与防全黑自愈（`v1.14`）**：系统唤醒时强制重连键盘灯效 HID 通道（`EnekRgbClient.ForceReconnect()`）；若四区静态背光在亮度 > 0 时异常全黑（`#000000`），自动恢复默认青色（`#00AEC7`）。
+- **独立左（CPU）/ 右（GPU）风扇控制与安静/节能锁自动**：按 PHN16-72 物理布局明确标注左右风扇，支持独立 Auto / Max WMI 切换；切至安静或节能模式时自动锁定为自动模式并显示双语提示条。
+- **修复键盘灯光 2–3 分钟延迟亮起与顶盖 Logo 完整修复**：切换灯效时立即唤醒渲染线程，亮度为 `0%` 时自动恢复至 `100%`；隐藏单灯珠顶盖 Logo 上多余的 `Direct` 选项，修复 `SetDeviceLedsAsync` 颜色缓冲区写入问题，并改为按模式名动态匹配 **与键盘同步** 而非硬编码旧款 HID 编号。
+
+### 4. CPU、内存与代码精简优化
+- **四分区键盘渲染线程 CPU 占用降低 75%**：`UnifiedLightingEngine` 自动将渲染循环帧率封顶至活跃硬件上限（PHN16-72 四分区键盘为 `15 FPS`），不再以 `60 FPS` 空转丢帧。
+- **降低 UI 预览与后台轮询开销**：灯光预览、顶盖 Logo 预览及效果库缩略图定时器降为 `Background` 优先级（`20 FPS` / `12.5 FPS`）；电池页 EC/WMI 轮询间隔由 `2 秒` 放宽至 `3 秒`。
+- **托盘常驻深度内存回收**：隐藏到托盘时卸载当前内嵌页面视觉树，清理游戏封面 / 色轮 / 缩略图缓存，执行 LOH 压缩与工作集裁剪，并启用 `TieredCompilation`、`TieredPGO`、`ServerGarbageCollection=false` 与 `RetainVMGarbageCollection=false`。
+- **废弃代码清理**：移除单窗口化后 `MainWindow.xaml.cs` 中残留的无用多窗口辅助方法。
+
+---
+
+## 实机硬件与固件实验记录
+
+以下全部数据均在实机 **PHN16-72（`BIOS V1.16` / `EC 1.14`）** 上直接测得：
+
+1. **原厂 PredatorSense 五档模式转速基线**：
+   - **极速（Turbo）**：CPU `2027 RPM`（41°C）/ GPU `1785 RPM`（27°C）
+   - **性能（Performance）**：CPU `2040 RPM` / GPU `1785 RPM`
+   - **平衡（Balanced）**：CPU `1863 RPM` / GPU `1477 RPM`
+   - **安静 / 节能（Quiet / Eco）**：CPU `1863 RPM` / GPU `1470 RPM`（开启 NVIDIA Whisper Mode，禁用手动风扇控制）
+2. **Acer 官方 WMI 风扇接口阶梯实测（PowerShell）**：
+   在彻底卸载原厂 PredatorSense 及全部 Acer 服务后，直接通过 PowerShell 调用 `root\WMI` `AcerGamingFunction`（`SetGamingFanBehavior` / `SetGamingFanSpeed`）：
+   - 测试前（自动）：`CPU 2040 RPM / GPU 1775 RPM`
+   - WMI 设定 `20%`：`CPU 3225 RPM / GPU 2803 RPM`
+   - WMI 设定 `50%`：`CPU 4615 RPM / GPU 4225 RPM`
+   - 恢复自动（温度 < 40°C）：`CPU 0 RPM / GPU 0 RPM`
+   - **实验结论**：在仁宝（Compal 8051）EC 主板上，WMI 风扇百分比仅为 ROM 曲线之上的**向上提速偏置**，无法用于将转速压低到 EC 默认曲线以下。
+3. **无原厂服务纯净环境验证**：
+   在完全卸载 `PredatorSense`、`PSAgentSvc`、`PSSvc`、`AcerLightingService` 并关闭 Windows 11 动态光效的纯净环境下，完整验证了性能模式切换、四区 RGB 灯光、休眠唤醒重连及外接键盘隔离功能。
+
+---
+
+## 已知限制与不可用功能（请务必阅读）
+
+> 以下限制来源于主板 EC 固件设计或卸载原厂服务后的系统依赖，并非软件 Bug：
+
+- **仁宝 8051 EC 主板机型（如 PHN16-72）不支持自定义风扇曲线**：温控风扇表写死在主板只读 EC ROM（`MOVC A, @A+DPTR`）中，`FTBL` 寄存器未接线。PHN16-72 仅支持 **自动（Auto）** 与 **最大（Max）** 两种风扇模式（广达 Quanta ITE IT5570 主板机型如 PHN16-71 / PHN16-73 不受此限制）。
+- **完全卸载原厂服务后，PHN16-72 安静模式转速高于原厂**：缺少官方 `PSAgentSvc` 时，仁宝 EC 会维持默认 ROM 基线曲线（≥40°C 约 `2027 / 1785 RPM`，<40°C 自动 `0 RPM` 停转），而非原厂安静档的 `1863 / 1470 RPM`。出于硬件安全考虑，本工具**绝不**对未验证的 EC 版本（`EC 1.14`）盲写物理内存。
+- **彻底卸载原厂 PredatorSense 后无顶盖 Logo 灯控制**：`AcerECLogoLED Device` 依赖原厂 `AcerLightingService`；若已彻底卸载原厂套件，仅保留四分区键盘 RGB 控制。
+- **不支持单键独立 RGB（Per-Key RGB）**：仅面向四分区 RGB 键盘机型设计。
+
+---
+
+## 快速开始
+
+1. 在 Windows 10/11 (x64) 上安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
+2. 前往 **Releases** 页面下载最新版本（推荐 **`v1.14`**），将 `PreySense.exe` 放到任意可写目录。
+3. 运行 PreySense 前请关闭或卸载官方 Acer PredatorSense（如需控制顶盖 Logo 灯，请保持 `AcerLightingService` 服务运行）。
+4. 建议以**管理员身份**运行 `PreySense.exe`，以启用完整的 WMI 调校、风扇控制与硬件诊断功能。
+
+---
+
+## 从源码编译
+
+环境要求：Windows 10/11 x64、PowerShell 与 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
+
+```powershell
+# 在仓库根目录运行，编译生成便携版 dist\PreySense.exe
+powershell -ExecutionPolicy Bypass -File .\.github\publish.ps1
+```
 
 ---
 
 ## Acknowledgments / 开源致谢
 
-- Upstream project: [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense)
-- Lighting engine & effects: [RaptorSense](https://github.com/aaronparayil/RaptorSense) (`GPL-3.0-or-later`)
-- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE) for full upstream attributions.
+- Upstream project / 上游核心项目：[hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense)
+- Lighting engine & effects / 灯光引擎与特效库：[RaptorSense](https://github.com/aaronparayil/RaptorSense) (`GPL-3.0-or-later`)
+- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE) for full upstream attributions / 完整开源许可与第三方致谢请见对应文件。
