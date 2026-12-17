@@ -20,7 +20,7 @@
 
 <a id="english"></a>
 
-# ENGLISH
+# English
 
 ## About This Fork & AI Co-Design
 
@@ -137,7 +137,7 @@ powershell -ExecutionPolicy Bypass -File .\.github\publish.ps1
 ```
 
 ---
-
+<br>
 <a id="简体中文"></a>
 
 # 简体中文
