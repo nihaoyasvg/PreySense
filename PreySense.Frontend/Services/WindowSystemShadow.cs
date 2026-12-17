@@ -291,7 +291,7 @@ public static class WindowSystemShadow
         var position = Marshal.PtrToStructure<WindowPosition>(data);
         bool showing = (position.Flags & SwpShowWindow) != 0;
         bool sizing = (position.Flags & SwpNoSize) == 0;
-        if ((!showing && (!sizing || !IsWindowVisible(hwnd))) || !GetWindowRect(hwnd, out RectNative current))
+        if (!showing || !GetWindowRect(hwnd, out RectNative current))
             return;
 
         bool moving = (position.Flags & SwpNoMove) == 0;
