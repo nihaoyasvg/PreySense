@@ -196,8 +196,8 @@ namespace PreySense.Frontend.ViewModels
         public bool IsGpuIgpuOnlyActive => NvidiaDisplayDisabled == true;
         public bool ShowAutoTile => true;
         public bool ShowDdsGpuTiles => _wasDdsSupported == true || (_isDdsAvailable == true && !IsDdsUnsupported(_lastDdsStatus));
-        public bool ShowIgpuOnlyTile => false;
-        public bool ShowBiosDiscreteGpuTile => !ShowDdsGpuTiles;
+        public bool ShowIgpuOnlyTile => true;
+        public bool ShowBiosDiscreteGpuTile => true;
         public bool ShowGpuModeSection => true;
         public bool IsAutoTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.Auto.IsEnabled;
         public bool IsIgpuOnlyTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.IgpuOnly.IsEnabled;
