@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_draft:
+        description: 'Type stage followed by the release tag, e.g. stage v3.3.4.1'
+        required: true
+        type: string
+      full_validation:
+        description: 'Run the full Release and collector test suites before building the draft'
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-draft-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify draft authorization
+        shell: pwsh
+        env:
+          AUTHORIZATION: ${{ inputs.authorize_draft }}
+        run: |
+          [xml]$props = Get-Content Directory.Build.props
+          $version = $props.Project.PropertyGroup.Version
+          if ($env:AUTHORIZATION -cne "stage v$version") { throw 'Draft authorization did not match.' }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/packages.lock.json', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Run full Release tests
+        if: inputs.full_validation
+        run: dotnet test PreySense.slnx -c Release --nologo --blame-hang-timeout 30s --logger "trx;LogFilePrefix=release-tests" --results-directory test-results
+      - uses: actions/setup-python@v5
+        if: inputs.full_validation
+        with:
+          python-version: '3.12'
+      - name: Run collector tests
+        if: inputs.full_validation
+        run: python -m unittest discover -s tools/hardware-research -p 'test_*.py'
+      # Publishing still needs its own RID-specific intermediates for WPF.
+      - run: ./tools/Prepare-ReleaseAssets.ps1
+      - name: Include full-suite results with the candidate
+        if: inputs.full_validation
+        shell: pwsh
+        run: |
+          $tests = @(Get-ChildItem test-results -Filter '*.trx')
+          if (!$tests) { throw 'Release tests did not produce TRX evidence.' }
+          $tests | Copy-Item -Destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-candidate
+          path: |
+            dist/PreySense.exe
+            dist/*.trx
+          if-no-files-found: error
+
+  stage-draft:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: production-candidate
+          path: dist
+      - name: Stage and verify the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [xml]$props = Get-Content Directory.Build.props
+          $evidence = @{}
+          $tests = @(Get-ChildItem dist -Filter '*.trx' -File)
+          if ($tests.Count) { $evidence.TestResults = @($tests.Name) }
+          ./tools/Publish-Release.ps1 -Version $props.Project.PropertyGroup.Version -SourceCommit $env:GITHUB_SHA -ArtifactDirectory dist -StageDraft @evidence
+          'Draft staged. Download the production-candidate workflow artifact, complete any remaining validation warranted by the change, and use Publish-Release.ps1 -Publish when authorized.' >> $env:GITHUB_STEP_SUMMARY

@@ -1,0 +1,49 @@
+name: Auto Build EXE
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'pics/**'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/packages.lock.json', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Build single-file PreySense.exe
+        shell: pwsh
+        run: ./tools/Prepare-ReleaseAssets.ps1
+
+      - name: Upload PreySense.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PreySense-win-x64
+          path: dist/PreySense.exe
+          if-no-files-found: error
+          retention-days: 30
