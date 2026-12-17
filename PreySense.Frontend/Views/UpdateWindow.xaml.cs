@@ -1,13 +1,21 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.Views;
 
+public enum UpdateChannel
+{
+    Upstream,
+    Custom
+}
+
 public partial class UpdateWindow : Window
 {
+    private readonly UpdateChannel _channel;
     private string? _renderedReleaseNotes;
     private string? _renderedReleaseTag;
     private bool _closed;
@@ -15,19 +23,47 @@ public partial class UpdateWindow : Window
     internal int NotesRenderCount { get; private set; }
     internal System.Windows.Documents.FlowDocument? CurrentNotesDocument => NotesViewer.Document;
 
-    public UpdateWindow()
+    public UpdateWindow() : this(UpdateChannel.Upstream)
     {
+    }
+
+    public UpdateWindow(UpdateChannel channel)
+    {
+        _channel = channel;
         InitializeComponent();
-        Title = $"PreySense • {Loc("Update", "Update")}";
-        TitleBar.Subtitle = $" • {Loc("Update", "Update")}";
+
+        string titleLabel = _channel == UpdateChannel.Custom
+            ? Loc("Custom_Update_Title", "Custom Update")
+            : Loc("Update", "Update");
+        Title = $"PreySense • {titleLabel}";
+        TitleBar.Subtitle = $" • {titleLabel}";
         TextWhatsNewHeader.Text = Loc("Update_Whats_New", "What's new");
         BtnViewFullNotes.Content = Loc("Update_View_Full_Notes", "View full release notes");
 
-        UpdateCheckService.StateChanged += OnUpdateStateChanged;
+        if (_channel == UpdateChannel.Custom)
+        {
+            CustomUpdateCheckService.StateChanged += OnUpdateStateChanged;
+            CustomUpdateCheckService.MarkUpdateSeen();
+        }
+        else
+        {
+            UpdateCheckService.StateChanged += OnUpdateStateChanged;
+            UpdateCheckService.MarkUpstreamUpdateSeen();
+        }
+
         Closed += (_, _) =>
         {
             _closed = true;
-            UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+            if (_channel == UpdateChannel.Custom)
+            {
+                CustomUpdateCheckService.StateChanged -= OnUpdateStateChanged;
+                CustomUpdateCheckService.MarkUpdateSeen();
+            }
+            else
+            {
+                UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+                UpdateCheckService.MarkUpstreamUpdateSeen();
+            }
             NotesViewer.Document = null;
             _renderedReleaseNotes = null;
             _renderedReleaseTag = null;
@@ -36,6 +72,22 @@ public partial class UpdateWindow : Window
     }
 
     internal void RefreshUiForTests() => RefreshUi();
+
+    private UpdateState CurrentState => _channel == UpdateChannel.Custom
+        ? CustomUpdateCheckService.State
+        : UpdateCheckService.State;
+
+    private UpdateReleaseInfo? CurrentRelease => _channel == UpdateChannel.Custom
+        ? CustomUpdateCheckService.AvailableRelease
+        : UpdateCheckService.AvailableRelease;
+
+    private string CurrentDisplayVersion => _channel == UpdateChannel.Custom
+        ? CustomUpdateCheckService.DisplayVersion
+        : UpdateCheckService.DisplayVersion;
+
+    private string? CurrentErrorMessage => _channel == UpdateChannel.Custom
+        ? CustomUpdateCheckService.ErrorMessage
+        : UpdateCheckService.ErrorMessage;
 
     private void OnUpdateStateChanged(object? sender, EventArgs e)
     {
@@ -47,8 +99,8 @@ public partial class UpdateWindow : Window
     {
         if (_closed)
             return;
-        var state = UpdateCheckService.State;
-        var release = UpdateCheckService.AvailableRelease;
+        var state = CurrentState;
+        var release = CurrentRelease;
 
         PanelVersionMeta.Visibility = release is not null ? Visibility.Visible : Visibility.Collapsed;
         PanelReleaseNotes.Visibility = release is not null && state is UpdateState.UpdateAvailable or UpdateState.Downloading or UpdateState.Verifying or UpdateState.ReadyToInstall
@@ -63,8 +115,13 @@ public partial class UpdateWindow : Window
             if (!string.Equals(_renderedReleaseTag, release.TagName, StringComparison.Ordinal))
             {
                 _renderedReleaseTag = release.TagName;
-                TextCurrentVersionBadge.Text = UpdateCheckService.DisplayVersion;
-                TextNewVersionBadge.Text = "v" + PreySense.Core.ReleaseVersion.Format(release.Version);
+                TextCurrentVersionBadge.Text = CurrentDisplayVersion;
+                string newTag = release.TagName.StartsWith("v", StringComparison.OrdinalIgnoreCase)
+                    ? release.TagName
+                    : "v" + PreySense.Core.ReleaseVersion.Format(release.Version);
+                TextNewVersionBadge.Text = _channel == UpdateChannel.Custom
+                    ? newTag
+                    : "v" + PreySense.Core.ReleaseVersion.Format(release.Version);
                 string sizeText = release.AssetSizeBytes is > 0 ? FormatBytes(release.AssetSizeBytes.Value) : "";
                 string dateText = release.PublishedAt is { } dt ? dt.LocalDateTime.ToString("d") : "";
                 TextSizeAndDate.Text = string.Join(" · ", new[] { sizeText, dateText }.Where(s => !string.IsNullOrEmpty(s)));
@@ -101,8 +158,10 @@ public partial class UpdateWindow : Window
 
             case UpdateState.UpToDate:
                 SetIcon("Lucide.Check", "SuccessTextBrush");
-                TextStatusTitle.Text = Loc("Update_Up_To_Date", "PreySense is up to date");
-                TextStatusSubtitle.Text = LocalizationService.Format("Update_Version_Is_Latest_0", UpdateCheckService.DisplayVersion);
+                TextStatusTitle.Text = _channel == UpdateChannel.Custom
+                    ? Loc("Custom_Update_Up_To_Date", "Custom Edition is up to date")
+                    : Loc("Update_Up_To_Date", "PreySense is up to date");
+                TextStatusSubtitle.Text = LocalizationService.Format("Update_Version_Is_Latest_0", CurrentDisplayVersion);
                 BtnSecondary.Visibility = Visibility.Collapsed;
                 BtnPrimary.Content = Loc("Update_Check_Again", "Check Again");
                 BtnPrimary.Visibility = Visibility.Visible;
@@ -110,8 +169,12 @@ public partial class UpdateWindow : Window
 
             case UpdateState.UpdateAvailable:
                 SetIcon("Lucide.Download", "AccentBrush");
-                TextStatusTitle.Text = Loc("Update_Available", "Update Available");
-                TextStatusSubtitle.Text = Loc("Update_Available_Subtitle", "A newer stable version of PreySense is ready to download.");
+                TextStatusTitle.Text = _channel == UpdateChannel.Custom
+                    ? Loc("Custom_Update_Available", "Custom Update Available")
+                    : Loc("Update_Available", "Upstream Update Available");
+                TextStatusSubtitle.Text = _channel == UpdateChannel.Custom
+                    ? Loc("Custom_Update_Available_Subtitle", "A newer Custom Edition version is ready to download.")
+                    : Loc("Update_Available_Subtitle", "A newer stable version of PreySense is ready to download.");
                 BtnSecondary.Content = Loc("Later", "Later");
                 BtnSecondary.Visibility = Visibility.Visible;
                 BtnPrimary.Content = Loc("Update_Now", "Update Now");
@@ -175,7 +238,7 @@ public partial class UpdateWindow : Window
             case UpdateState.Failed:
                 SetIcon("Lucide.AlertTriangle", "WarningTextBrush");
                 TextStatusTitle.Text = Loc("Update_Failed", "Update failed");
-                TextStatusSubtitle.Text = UpdateCheckService.ErrorMessage ?? Loc("Update_Error_Generic", "Unable to complete the update.");
+                TextStatusSubtitle.Text = CurrentErrorMessage ?? Loc("Update_Error_Generic", "Unable to complete the update.");
                 BtnSecondary.Visibility = Visibility.Collapsed;
                 BtnPrimary.Content = Loc("Retry", "Retry");
                 BtnPrimary.Visibility = Visibility.Visible;
@@ -196,6 +259,23 @@ public partial class UpdateWindow : Window
 
     private async void PrimaryButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_channel == UpdateChannel.Custom)
+        {
+            switch (CustomUpdateCheckService.State)
+            {
+                case UpdateState.UpToDate:
+                case UpdateState.Cancelled:
+                case UpdateState.Failed:
+                    await CustomUpdateCheckService.CheckNowAsync(userInitiated: true);
+                    break;
+                case UpdateState.UpdateAvailable:
+                    CustomUpdateCheckService.MarkUpdateSeen();
+                    CustomUpdateCheckService.OpenDownloadOrReleasePage();
+                    break;
+            }
+            return;
+        }
+
         switch (UpdateCheckService.State)
         {
             case UpdateState.UpToDate:
@@ -233,6 +313,19 @@ public partial class UpdateWindow : Window
 
     private void SecondaryButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_channel == UpdateChannel.Custom)
+        {
+            if (CustomUpdateCheckService.State == UpdateState.Checking)
+            {
+                CustomUpdateCheckService.CancelCurrentOperation();
+                return;
+            }
+            if (CustomUpdateCheckService.State == UpdateState.UpdateAvailable)
+                CustomUpdateCheckService.DismissAvailableUpdate();
+            Close();
+            return;
+        }
+
         if (UpdateCheckService.State is UpdateState.Checking or UpdateState.Downloading)
         {
             UpdateCheckService.CancelCurrentOperation();
@@ -245,7 +338,9 @@ public partial class UpdateWindow : Window
 
     private void ViewFullNotes_Click(object sender, RoutedEventArgs e)
     {
-        string url = UpdateCheckService.AvailableRelease?.HtmlUrl ?? UpdateCheckService.ReleasesUrl;
+        string url = _channel == UpdateChannel.Custom
+            ? (CustomUpdateCheckService.AvailableRelease?.HtmlUrl ?? CustomUpdateCheckService.ReleasesUrl)
+            : (UpdateCheckService.AvailableRelease?.HtmlUrl ?? UpdateCheckService.ReleasesUrl);
         if (UpdateCheckService.IsTrustedGitHubUrl(url))
         {
             try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); }

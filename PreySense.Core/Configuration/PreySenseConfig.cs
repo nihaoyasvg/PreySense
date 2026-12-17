@@ -167,6 +167,8 @@ namespace PreySense.Core.Configuration
 
         /// <summary>Automatic update check frequency. Defaults to Daily.</summary>
         public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Never;
+        public string? LastSeenUpstreamUpdateTag { get; set; }
+        public string? LastSeenCustomUpdateTag { get; set; }
 
         /// <summary>Whether hardware tuning controls are enabled.</summary>
         public bool HardwareTuningEnabled { get; set; } = false;

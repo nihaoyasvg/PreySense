@@ -2486,4 +2486,22 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Custom_Edition_Updates" xml:space="preserve">
     <value>Custom Edition Releases</value>
   </data>
+  <data name="Upstream_Updates" xml:space="preserve">
+    <value>Upstream Updates</value>
+  </data>
+  <data name="Custom_Updates" xml:space="preserve">
+    <value>Custom Updates</value>
+  </data>
+  <data name="Custom_Update_Available" xml:space="preserve">
+    <value>Custom Update Available</value>
+  </data>
+  <data name="Custom_Update_Available_Subtitle" xml:space="preserve">
+    <value>A newer Custom Edition version is ready to download.</value>
+  </data>
+  <data name="Custom_Update_Up_To_Date" xml:space="preserve">
+    <value>Custom Edition is up to date</value>
+  </data>
+  <data name="Custom_Update_Title" xml:space="preserve">
+    <value>Custom Update</value>
+  </data>
 </root>

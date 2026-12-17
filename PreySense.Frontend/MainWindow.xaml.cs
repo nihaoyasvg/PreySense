@@ -171,7 +171,12 @@ namespace PreySense.Frontend
             Width = 940;
             Height = 590;
             Services.UpdateCheckService.StateChanged += OnUpdateStateChanged;
-            Closed += (_, _) => Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+            Services.CustomUpdateCheckService.StateChanged += OnUpdateStateChanged;
+            Closed += (_, _) =>
+            {
+                Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+                Services.CustomUpdateCheckService.StateChanged -= OnUpdateStateChanged;
+            };
             OnUpdateStateChanged(null, EventArgs.Empty);
 
             if (_hwndSource is not null)
@@ -304,7 +309,7 @@ namespace PreySense.Frontend
             RunOnUi(() =>
             {
                 if (UpdateIndicatorDot is null) return;
-                UpdateIndicatorDot.Visibility = Services.UpdateCheckService.IsUpdateAvailable
+                UpdateIndicatorDot.Visibility = Services.UpdateCheckService.HasUnreadAnyUpdate
                     ? Visibility.Visible
                     : Visibility.Collapsed;
             });
@@ -327,7 +332,11 @@ namespace PreySense.Frontend
 
         private void NavOverview_Click(object sender, RoutedEventArgs e) => NavigateToPage(NavPage.Overview);
 
-        private void SettingsButton_Click(object sender, RoutedEventArgs e) => NavigateToPage(NavPage.Settings);
+        private void SettingsButton_Click(object sender, RoutedEventArgs e)
+        {
+            Services.UpdateCheckService.MarkAllUpdatesSeen();
+            NavigateToPage(NavPage.Settings);
+        }
 
         private void BatteryDetails_Click(object sender, RoutedEventArgs e) => NavigateToPage(NavPage.Battery);
 

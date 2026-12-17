@@ -16,10 +16,12 @@ namespace PreySense.Frontend.Views
         {
             InitializeComponent();
             Services.UpdateCheckService.StateChanged += OnUpdateStateChanged;
+            Services.CustomUpdateCheckService.StateChanged += OnUpdateStateChanged;
             Services.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
             Unloaded += (_, _) =>
             {
                 Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+                Services.CustomUpdateCheckService.StateChanged -= OnUpdateStateChanged;
                 Services.LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
                 DataContext = null;
             };
@@ -87,12 +89,20 @@ namespace PreySense.Frontend.Views
 
         private void ApplyLocalizedUpdateLabels()
         {
-            bool available = Services.UpdateCheckService.IsUpdateAvailable;
-            TextCheckUpdates.Text = available
-                ? Loc("Update_Available", "Update Available")
-                : Loc("Check_for_Updates", "Check for Updates");
-            BtnCheckUpdates.SetResourceReference(BackgroundProperty, available ? "ControlSelectedBrush" : "ButtonRaisedBgBrush");
-            BtnCheckUpdates.SetResourceReference(ForegroundProperty, available ? "AccentBrush" : "TextPrimaryBrush");
+            bool upstreamAvailable = Services.UpdateCheckService.IsUpdateAvailable;
+            TextCheckUpdates.Text = upstreamAvailable
+                ? Loc("Update_Available", "Upstream Update Available")
+                : Loc("Upstream_Updates", "Upstream Updates");
+            BtnCheckUpdates.SetResourceReference(BackgroundProperty, upstreamAvailable ? "ControlSelectedBrush" : "ButtonRaisedBgBrush");
+            BtnCheckUpdates.SetResourceReference(ForegroundProperty, upstreamAvailable ? "AccentBrush" : "TextPrimaryBrush");
+
+            bool customAvailable = Services.CustomUpdateCheckService.IsUpdateAvailable;
+            TextCustomUpdates.Text = customAvailable
+                ? Loc("Custom_Update_Available", "Custom Update Available")
+                : Loc("Custom_Updates", "Custom Updates");
+            BtnCustomUpdates.SetResourceReference(BackgroundProperty, customAvailable ? "ControlSelectedBrush" : "ButtonRaisedBgBrush");
+            BtnCustomUpdates.SetResourceReference(ForegroundProperty, customAvailable ? "AccentBrush" : "TextPrimaryBrush");
+
             TextSettingsQuit.Text = Loc("Quit_PreySense", "Quit PreySense");
         }
 
@@ -109,19 +119,11 @@ namespace PreySense.Frontend.Views
                 _ = Services.UpdateCheckService.CheckNowAsync(userInitiated: true);
         }
 
-        private void CustomEditionUpdates_Click(object sender, RoutedEventArgs e)
+        private void CustomUpdatesButton_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo("https://github.com/nihaoyasvg/PreySense/releases")
-                {
-                    UseShellExecute = true
-                });
-            }
-            catch
-            {
-                // Ignore shell launch failures
-            }
+            bool opened = Services.CustomUpdateCheckService.ShowUpdateWindow(Window.GetWindow(this) ?? Application.Current.MainWindow!);
+            if (opened && Services.CustomUpdateCheckService.State is (Services.UpdateState.Idle or Services.UpdateState.UpToDate or Services.UpdateState.Failed or Services.UpdateState.Cancelled))
+                _ = Services.CustomUpdateCheckService.CheckNowAsync(userInitiated: true);
         }
 
         private void QuitButton_Click(object sender, RoutedEventArgs e)

@@ -2490,4 +2490,22 @@
   <data name="Custom_Edition_Updates" xml:space="preserve">
     <value>本项目更新（定制版）</value>
   </data>
+  <data name="Upstream_Updates" xml:space="preserve">
+    <value>原作者更新</value>
+  </data>
+  <data name="Custom_Updates" xml:space="preserve">
+    <value>本项目更新</value>
+  </data>
+  <data name="Custom_Update_Available" xml:space="preserve">
+    <value>本项目有可用更新</value>
+  </data>
+  <data name="Custom_Update_Available_Subtitle" xml:space="preserve">
+    <value>有更新的 PreySense 定制版本可供下载。</value>
+  </data>
+  <data name="Custom_Update_Up_To_Date" xml:space="preserve">
+    <value>定制版已是最新版本</value>
+  </data>
+  <data name="Custom_Update_Title" xml:space="preserve">
+    <value>本项目更新</value>
+  </data>
 </root>

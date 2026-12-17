@@ -91,6 +91,34 @@ public static class UpdateCheckService
     public static bool IsUpdateAvailable => AvailableRelease is not null &&
         State is UpdateState.UpdateAvailable or UpdateState.Downloading or UpdateState.Verifying or UpdateState.ReadyToInstall;
 
+    public static bool HasUnreadUpstreamUpdate =>
+        IsUpdateAvailable &&
+        AvailableRelease is { } release &&
+        !string.Equals(
+            ConfigurationService.Instance.GetCurrent().General.LastSeenUpstreamUpdateTag,
+            release.TagName,
+            StringComparison.OrdinalIgnoreCase);
+
+    public static bool HasUnreadAnyUpdate =>
+        HasUnreadUpstreamUpdate || CustomUpdateCheckService.HasUnreadUpdate;
+
+    public static void MarkUpstreamUpdateSeen()
+    {
+        if (AvailableRelease is not { } release || string.IsNullOrWhiteSpace(release.TagName))
+            return;
+        string? existing = ConfigurationService.Instance.GetCurrent().General.LastSeenUpstreamUpdateTag;
+        if (string.Equals(existing, release.TagName, StringComparison.OrdinalIgnoreCase))
+            return;
+        ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.General.LastSeenUpstreamUpdateTag = release.TagName);
+        StateChanged?.Invoke(null, EventArgs.Empty);
+    }
+
+    public static void MarkAllUpdatesSeen()
+    {
+        MarkUpstreamUpdateSeen();
+        CustomUpdateCheckService.MarkUpdateSeen();
+    }
+
     public static event EventHandler? StateChanged;
 
     private static HttpClient CreateClient(HttpMessageHandler? handler, TimeSpan? timeout = null)
@@ -255,6 +283,7 @@ public static class UpdateCheckService
 
     public static async Task CheckForUpdatesOnStartupAsync()
     {
+        _ = CustomUpdateCheckService.CheckNowAsync(userInitiated: false);
         var general = ConfigurationService.Instance.GetCurrent().General;
         var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
         if (delay is null || delay.Value > TimeSpan.Zero)
