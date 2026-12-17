@@ -1,126 +1,101 @@
-<div align="center">
+<p align="center">
+  <img src="PreySense.Frontend/Assets/appicon.ico" width="76" alt="PreySense Custom Edition" />
+</p>
 
-<img src="PreySense.Frontend/appicon.svg" alt="PreySense" width="76" height="76">
+<h1 align="center">PreySense · Custom Edition</h1>
 
-# PreySense
+<p align="center">
+  A customized fork of <a href="https://github.com/hammadzaigham/PreySense">hammadzaigham/PreySense</a> (v3.4.5, GPL-3.0)<br/>
+  A lightweight, single-window control center for Acer Predator laptops — focused on clean desktop ergonomics, low resource usage, and practical daily lighting & thermal usability.
+</p>
 
-**A lightweight, native alternative to Acer PredatorSense.**
+<p align="center">
+  <a href="#english">English</a> · <a href="#中文说明">中文说明</a> · <a href="https://github.com/nihaoyasvg/PreySense/releases">Releases</a>
+</p>
 
-Performance tuning, cooling, lighting, game profiles, and hardware monitoring in one portable Windows application.
+---
 
-[**Download PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [User Guide](docs/user-guide/README.md) · [Release Notes](https://github.com/hammadzaigham/PreySense/releases) · [Documentation](docs/README.md)
+## English
 
-[![Latest release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release)](https://github.com/hammadzaigham/PreySense/releases/latest)
-![Windows x64](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)
-![.NET](https://img.shields.io/badge/.NET-10-512BD4)
-[![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
+### Overview & Attribution
+This project is a customized fork based on [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense) (`v3.4.5`, licensed under **GPL-3.0**).  
+It was built to replace Acer's heavy, unstable official PredatorSense suite while reworking the window behavior, layout, bilingual localization, and keyboard lighting logic for smoother everyday desktop use.
 
-<img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="450">
+### What's New & Key Differences from Upstream
+- **Unified Single-Window Sidebar Layout**: Replaces the upstream multi-popup layout with a compact `940×590` single window and a `154px` left navigation sidebar so every page is one click away.
+- **Standard Desktop Window Behavior (No Forced Topmost & Free Edge Dragging)**: Removes forced always-on-top (`Topmost`) and strict screen-edge clamping. Other applications can cover PreySense normally, and you can drag the window partially off-screen (just like Windows File Explorer) to keep it out of the way.
+- **Streamlined Bilingual UI (`en-US` / `zh-CN`) & Custom Icon**: Refined English and Simplified Chinese localization with an instant top-right header toggle and a custom Predator shield icon.
+- **Built-in vs. External Keyboard Lighting Isolation**: Uses Windows Raw Input (`ACPI#` device filtering) so typing on an external USB or Bluetooth keyboard does not wake the laptop's built-in keyboard backlight or cover logo.
+- **30s Idle Auto-Off & Cover Logo Sync**: Automatically turns off the built-in keyboard backlight after 30 seconds of idle time and wakes on built-in key press (syncs with the cover logo when Acer's lighting service is present).
+- **Sleep/Resume HID Reconnect & Anti-Black Self-Heal**: Automatically reconnects the keyboard RGB HID transport after sleep/resume and restores default cyan (`#00AEC7`) if 4-zone RGB unexpectedly turns all-black while brightness is above 0.
+- **Independent Fan Controls & Quiet/Eco Auto-Lock**: Quick Auto/Max controls for CPU and GPU fans, plus automatic Auto-mode lock with an in-app notice in Quiet and Eco modes.
+- **Lower Background Footprint**: Further trimmed background overhead for lightweight resident operation.
 
-</div>
+### UI & Workflow Comparison (Custom Edition vs. Upstream)
 
-## Getting started
+| Area | Upstream PreySense | This Custom Edition |
+| :--- | :--- | :--- |
+| **Window Structure** | Compact main strip opening separate popup windows for fans, lighting, tuning, and settings | **Unified single window with left sidebar** (Home, Battery, Tuning, Fans, Lighting, Games, Overlay, Settings) |
+| **Window Positioning & Stacking** | Forced `Topmost` and clamped strictly inside monitor bounds | **Normal window z-order & free off-screen dragging** — other windows can cover it and it can sit half off-screen |
+| **Language Switching** | Multi-language selector inside Settings | Focused `EN / 中文` **instant toggle in the top-right title bar** |
+| **Backlight Wake Source** | Any keyboard input wakes built-in backlight | **Built-in laptop keyboard only** (external keyboards ignored) |
+| **Quiet / Eco Fan Control** | Allows selecting other fan options | **Locked to Auto with notice banner**, matching factory PredatorSense |
 
-PreySense is developed and tested primarily on the **Acer Predator Helios Neo 16S AI (PHN16S-71)**, with verified support across additional Predator and Nitro models. Controls appear automatically based on your detected hardware and firmware.
+### Hardware & Firmware Experiments Performed
+Tested extensively on **Acer Predator Helios Neo 16 (`PHN16-72`, Intel Core i5-14500HX, RTX 4060, BIOS V1.16, EC 1.14, Windows 11 23H2)**:
+1. **Factory 5-Mode RPM Baseline**: Benchmarked official PredatorSense across Turbo (`2027 / 1785 RPM`), Performance (`2040 / 1785 RPM`), Balanced (`1863 / 1477 RPM`), and Quiet/Eco (`1863 / 1470 RPM`, manual fan disabled).
+2. **Direct Acer WMI Fan Speed Probe**: Verified via PowerShell (`root\WMI` `AcerGamingFunction`) with all Acer services removed:
+   - Default Auto before test: `CPU 2040 RPM / GPU 1775 RPM`
+   - WMI `20%`: `CPU 3225 RPM / GPU 2803 RPM`
+   - WMI `50%`: `CPU 4615 RPM / GPU 4225 RPM`
+   - Restored Auto (< 40°C): `CPU 0 RPM / GPU 0 RPM`
+   - **Finding**: On Compal 8051 EC boards, WMI fan percentage acts strictly as an **upward boost** over the ROM curve and cannot lower RPM below the ROM baseline.
+3. **Clean Standalone Verification**: Verified power modes, 4-zone RGB lighting, resume reconnect, and external keyboard isolation with all PredatorSense services (`PSAgentSvc`, `PSSvc`, `AcerLightingService`) completely uninstalled and Windows 11 Dynamic Lighting disabled.
 
-1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows 10 or 11 (x64).
-2. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and place it in a permanent, writable local folder.
-3. Close PredatorSense or NitroSense before launching PreySense so they do not compete over hardware controls. Optional [OEM service helpers](docs/scripts/) are included if needed.
-4. Run PreySense as administrator for driver- and firmware-backed tuning, fan control, and diagnostics.
+### Known Limitations (What Does Not Work)
+> These limitations come from motherboard hardware / EC firmware design or removed Acer services, not software bugs:
 
-No installer is required. Settings live in `preysense.json` beside `PreySense.exe`, and logs live in `preysense.log`. Closing the dashboard keeps PreySense running in the system tray; use **Quit** from the tray menu or **Quit PreySense** in Settings to exit cleanly.
+- **No Custom Fan Curves on Compal 8051 EC Models (e.g., PHN16-72)**: Thermal curves are hardcoded in immutable EC ROM; only Auto and Max fan modes are supported on these models (Quanta ITE IT5570 models such as PHN16-71 / PHN16-73 are unaffected).
+- **Higher Quiet-Mode RPM Without Acer Services (Compal EC)**: Without `PSAgentSvc`, PHN16-72 stays on its default EC baseline (`~2027 / 1785 RPM` at ≥40°C, `0 RPM` below ~40°C) rather than the factory `1863 / 1470 RPM` Quiet curve. Unverified EC revisions (such as `EC 1.14`) are intentionally never blind-written for hardware safety.
+- **No Cover Logo Control Without `AcerLightingService`**: Completely uninstalling official PredatorSense also removes `AcerLightingService`, leaving 4-zone keyboard RGB only.
+- **No Per-Key RGB Support**: Designed for 4-zone RGB keyboards only.
 
-> See the [User Guide](docs/user-guide/README.md) for detailed feature instructions and the [latest release notes](https://github.com/hammadzaigham/PreySense/releases/latest) for what is included in the current downloadable build.
+---
 
-## Features
+## 中文说明
 
-- **Performance & Power:** Eco, Quiet, Balanced, Performance, and Turbo modes (as supported by power source and firmware), per-mode CPU PL1/PL2/Tau and thermal limits, GPU power cap, GPU MUX / NVIDIA Advanced Optimus switching, and verified AC adapter power presets.
-- **Cooling:** Per-mode **Auto**, **Max**, and **Custom** fan control with Software linear curves (configurable hysteresis and decrease delay), native Firmware EC curves + Advanced Stage Editor on verified hardware, and zero-RPM support where supported.
-- **Lighting & Personalization:** Per-key, 4-zone, and 3-zone RGB keyboards, light bars, cover logos, and mode keys with dynamic effects, audio-reactive modes, reactive typing, and per-mode palettes; nine application themes (Graphite default) and seven UI languages.
-- **Display & Battery:** Display refresh-rate switching with optional automatic 60 Hz on battery for the built-in panel, LCD Overdrive, 80% battery charge limit, USB power-off charging cutoffs, and firmware battery calibration.
-- **Games & Overlay:** Automatic game discovery (Steam, Epic, GOG, Xbox, and custom folders), controller-friendly Game Launcher, automatic per-game performance/fan profiles with session-exit restoration, and a customizable always-on-top performance overlay.
-- **Diagnostics:** Built-in Hardware Diagnostics window with sanitized Markdown report export.
+### 项目说明与致谢
+本项目基于原作者 [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense)（`v3.4.5`，**GPL-3.0**）二次定制改编，旨在彻底替代臃肿且容易出现后台异常占用的原厂 PredatorSense，并对界面交互、双语显示与日常灯效体验进行深度优化。
 
-## Screenshots
+### 新增元素与原版区别
+- **统一单窗口左侧栏布局**：将原版多弹窗整合为 `940×590` 紧凑单窗口 + 左侧 `154px` 导航栏，所有功能一屏直达。
+- **常规桌面窗口体验（取消强制置顶 + 自由拖出边缘）**：移除强制置顶（`Topmost`）与屏幕边缘硬限制，支持其他窗口正常覆盖，也支持像系统文件夹一样将窗口拖到屏幕边缘外只露出一半。
+- **精简中英文双语与定制图标**：优化 `EN / 中文` 双语文案，右上角一键实时切换，并更换定制掠夺者盾牌图标。
+- **外接键盘与内置键盘灯光隔离**：通过 Windows Raw Input 识别 `ACPI#` 内置键盘，使用外接 USB / 蓝牙键盘打字时不再误唤醒笔记本背光与顶盖 Logo。
+- **30 秒自动熄灯与顶盖 Logo 联动**：默认 30 秒无内置按键操作自动熄灭背光（若系统保留原厂灯效服务，顶盖 Logo 同步联动）。
+- **睡眠唤醒防黑灯自愈**：休眠/睡眠唤醒后自动重连键盘灯效通道，检测到背光异常全黑时自动恢复默认青色（`#00AEC7`）。
+- **独立双风扇控制 & 安静/节能锁自动**：支持 CPU / GPU 风扇自动与最大模式快捷控制；切至安静或节能模式时自动锁定为自动模式并显示提示。
 
-<details>
-<summary>View screenshots (Dashboard, Fans, Games, Lighting, Overlay, Themes)</summary>
+### 界面与操作对比（定制版 vs. 原版）
 
-| Software fan curve | Firmware fan curve | Advanced Stage Editor |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.4.3/Fans-Software-Custom.png" alt="Software fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Firmware.png" alt="Firmware fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
+| 对比项 | 上游原版 PreySense | 本定制版 (Custom Edition) |
+| :--- | :--- | :--- |
+| **窗口结构** | 窄条主界面，各项功能分别弹出独立子窗口 | **统一单窗口 + 左侧栏导航**，切换页面不弹窗 |
+| **窗口层级与拖动** | 强制置顶，且被死锁在屏幕边界内无法拖出 | **普通窗口层级 + 自由拖出边缘**，可被其他窗口覆盖，也可半隐藏在屏幕边沿 |
+| **语言切换** | 需进入设置页选择多国语言 | **窗口右上角 `EN / 中文` 一键切换** |
+| **背光唤醒** | 任意键盘输入都会唤醒内置背光 | **仅内置键盘唤醒**，外接键盘不误触发 |
+| **安静 / 节能风扇** | 允许点选其他档位 | **锁定为自动模式并显示提示**，与原厂一致 |
 
-| Games | Game Launcher | Game Tuning |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
+### 实机实验记录
+在 **Acer Predator Helios Neo 16（PHN16-72，i5-14500HX + RTX 4060，BIOS V1.16 / EC 1.14，Windows 11 23H2）** 上完成了原厂 5 档转速基线对比、彻底卸载原厂服务后的独立运行验证，以及 PowerShell 直调官方 Acer WMI `SetGamingFanSpeed` 阶梯测试（`20%` → `3225/2803 RPM`，`50%` → `4615/4225 RPM`，低于 40°C 自动 `0 RPM`），证实仁宝 EC 下 WMI 百分比仅支持向上提速。
 
-| Lighting Studio | Effect Gallery | Custom Animations |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting.png" alt="Unified Lighting Studio with live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Searchable Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
+### 不可用功能与已知限制
+- **仁宝主板机型（如 PHN16-72）不支持自定义风扇曲线**：温控表写死在主板只读 EC ROM 中，仅支持自动 / 最大模式（广达主板机型如 PHN16-71 / PHN16-73 不受影响）。
+- **完全卸载原厂后，仁宝机型安静模式转速略高于原厂**：无 `PSAgentSvc` 时，40°C 以上维持默认约 `2027 / 1785 RPM`（40°C 以下自动 `0 RPM` 停转）；为保证硬件安全，不对未验证的 `EC 1.14` 盲写寄存器。
+- **完全卸载原厂后无顶盖 Logo 灯控制**：顶盖 Logo 依赖原厂 `AcerLightingService`。
+- **不支持单键独立 RGB（Per-Key RGB）**：仅支持四区 RGB 键盘机型。
 
-| Static & Zone Control | Turbo Key | Cover Logo |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.5/Lighting-Turbo-Key.png" alt="Unified Turbo Key editor and live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Unified Cover Logo editor and Predator emblem preview" width="260"> |
+---
 
-| Hardware tuning | Hardware Diagnostics | Graphite / Light / Glass / Predator |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
-
-| Performance overlay | Overlay settings | |
-| :---: | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Performance overlay" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay settings" width="260"> | |
-
-</details>
-
-## Hardware compatibility
-
-PreySense detects your laptop model, BIOS/EC versions, and firmware interfaces before enabling low-level controls. Read-only diagnostics are often available even when firmware writes remain safely gated.
-
-| Model | Verified Capabilities |
-| --- | --- |
-| **Predator PHN16S-71** | Primary reference platform: Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/thermal tuning, AC adapter presets, lighting, display, and diagnostics. |
-| **Predator PHN16-73** | Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/thermal tuning, lighting, and read-only adapter diagnostics. |
-| **Predator PHN16-71** | Firmware & Software fan curves, Advanced Stage Editor, power tuning, and diagnostics. |
-| **Predator PH16-71 / PH18-71** | Shared Firmware & Software fan curves, Advanced Stage Editor, power tuning, and AC adapter presets (`PH18-71` physical write validation pending). |
-| **Predator PH16-73** | Turbo/AC Firmware & Software fan control, zero-RPM, and adapter presets; remaining modes stay safely gated until validated. |
-| **Predator PT314-51s** | Auto/Max fan control, 3-zone EC RGB, Turbo hotkey, 4-mode tuning, battery calibration, and display switching (ROM-only curves; custom curves stay gated). |
-| **Other Predator & Nitro models** | Capability-based support for compatible WMI modes, lighting, power limits, battery controls, and display refresh rates. |
-
-See the [Hardware Compatibility Matrix](docs/hardware/compatibility-matrix.md) for exact firmware hashes, supported variants, and open blockers.
-
-## Reporting issues & hardware evidence
-
-- **Bug reports & feature requests:** Check [existing issues](https://github.com/hammadzaigham/PreySense/issues) and open an issue with your laptop model, PreySense version, BIOS/EC version, and steps to reproduce.
-- **Unsupported hardware / new model requests:** Download [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip), run `Collect-HardwareReport.ps1` as Administrator, review `SUMMARY.md` and the ZIP for personal data, and attach the report to a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml). See the [Hardware Probe User Guide](tools/hardware-research/USER-GUIDE.md).
-
-## Build from source
-
-Requirements: Windows x64, PowerShell, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and Python 3.12+ (for Probe tests).
-
-```powershell
-git clone https://github.com/hammadzaigham/PreySense.git
-cd PreySense
-
-# Build the portable application (outputs dist\PreySense.exe)
-powershell -NoProfile -ExecutionPolicy Bypass -File .github\publish.ps1
-
-# Run automated tests
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s
-python -m unittest discover -s tools/hardware-research -p "test_*.py"
-```
-
-Contributors: read the [Developer Documentation](docs/developer/README.md), [Architecture Overview](docs/developer/architecture.md), and [Adding Hardware Support](docs/developer/adding-hardware-support.md).
-
-## Acknowledgments
-
-- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) and contributors (`GPL-3.0-or-later`) — software lighting engine, 120+ effects, WASAPI loopback audio spectrum & beat detection, cell-only typing hook, physical layout geometry, and JSON animation/profile system.
-- **[TrueSense](https://github.com/Order52/truesense)** (`MIT`) — `PH16-71` per-key cell map (`KeyMap.cs`, via RaptorSense).
-- **[Faxcon](https://github.com/Faxcon)** — research into Acer firmware-enforced adapter power limits and ACTP, including [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock).
-- **[Lucide](https://github.com/lucide-icons/lucide)** — application icon geometry.
-- Everyone who has contributed diagnostic reports, testing, feedback, and code.
-
-## License
-
-Beginning with **v3.4.5**, PreySense is free and open-source software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Prior public releases (v3.4.3 and earlier) remain licensed under the MIT License as originally published.
-
-PreySense is an independent project and is not affiliated with Acer.
+### License & Disclaimer
+Licensed under **GPL-3.0**, inherited from [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense). Provided as-is without warranty.
