@@ -20,6 +20,8 @@
 
 <a id="english"></a>
 
+# ENGLISH
+
 ## About This Fork & AI Co-Design
 
 - **Upstream Project**: Forked from [hammadzaigham/PreySense](https://github.com/hammadzaigham/PreySense) (`v3.4.5`, licensed under `GPL-3.0`).
@@ -137,6 +139,8 @@ powershell -ExecutionPolicy Bypass -File .\.github\publish.ps1
 ---
 
 <a id="简体中文"></a>
+
+# 简体中文
 
 ## 关于本分支与 AI 协同设计
 
