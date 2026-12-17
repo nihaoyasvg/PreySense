@@ -721,10 +721,10 @@ public partial class FanCurveWindow : UserControl
             if (CustomOption != null) CustomOption.IsEnabled = !_applying;
             if (DualFanControlGrid != null) DualFanControlGrid.IsEnabled = !_applying;
         }
-        bool isCustom = !isQuietOrEco && CustomOption.IsChecked == true;
+        bool isCustom = !isQuietOrEco && CustomOption?.IsChecked == true;
         bool nativeSupported = Vm?.SupportsFirmwareFanCurve(_mode) == true;
         bool curves = Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile);
-        CustomOption.Visibility = curves ? Visibility.Visible : Visibility.Collapsed;
+        if (CustomOption != null) CustomOption.Visibility = curves ? Visibility.Visible : Visibility.Collapsed;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         if (CustomContent != null)
             CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;

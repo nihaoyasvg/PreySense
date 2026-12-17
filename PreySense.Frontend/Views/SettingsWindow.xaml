@@ -114,6 +114,11 @@
                                                        ActionText="{loc:Translate Open}"
                                                        Click="DiagnosticsButton_Click"
                                                        AutomationProperties.AutomationId="Settings.HardwareDiagnostics"/>
+                            <controls:SettingActionRow x:Name="BtnCustomEditionUpdates"
+                                                       Title="{loc:Translate Custom_Edition_Updates}"
+                                                       ActionText="{loc:Translate Open}"
+                                                       Click="CustomEditionUpdates_Click"
+                                                       AutomationProperties.AutomationId="Settings.CustomEditionUpdates"/>
                         </StackPanel>
                     </Border>
 

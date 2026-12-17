@@ -759,7 +759,7 @@
     <value>Up</value>
   </data>
   <data name="Update_Available" xml:space="preserve">
-    <value>Update Available</value>
+    <value>Upstream Update Available</value>
   </data>
   <data name="Vaporwave_Pink" xml:space="preserve">
     <value>Vaporwave Pink</value>
@@ -2482,5 +2482,8 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Fan_Locked_QuietEco_Notice" xml:space="preserve">
     <value>In Quiet or Eco mode, fan control is locked to Auto to keep noise low.</value>
+  </data>
+  <data name="Custom_Edition_Updates" xml:space="preserve">
+    <value>Custom Edition Releases</value>
   </data>
 </root>

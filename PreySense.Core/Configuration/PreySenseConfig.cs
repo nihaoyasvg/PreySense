@@ -166,7 +166,7 @@ namespace PreySense.Core.Configuration
         public ModeKeyBehavior ModeKeyBehavior { get; set; } = ModeKeyBehavior.Cycle;
 
         /// <summary>Automatic update check frequency. Defaults to Daily.</summary>
-        public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Daily;
+        public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Never;
 
         /// <summary>Whether hardware tuning controls are enabled.</summary>
         public bool HardwareTuningEnabled { get; set; } = false;

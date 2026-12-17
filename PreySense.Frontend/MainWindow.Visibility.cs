@@ -53,7 +53,7 @@ public partial class MainWindow
         if (!_visibilitySession.IsHidden && IsVisible && WindowState != WindowState.Minimized && !_visibilitySession.IsOpening
             && !_visibilitySession.IsClosing)
         {
-            Topmost = true;
+            Topmost = false;
             if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance or DashboardShowReason.TrayActivation)
                 RequestForegroundFromHotkey(this);
             else
@@ -81,7 +81,7 @@ public partial class MainWindow
         try
         {
             // Keep ShowInTaskbar=True (XAML) so visible Dashboard appears in taskbar without HWND recreation.
-            Topmost = true;
+            Topmost = false;
             bool wasMinimized = WindowState == WindowState.Minimized;
             if (wasMinimized) WindowState = WindowState.Normal;
 

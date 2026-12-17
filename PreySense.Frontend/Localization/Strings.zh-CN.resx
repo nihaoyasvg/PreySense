@@ -759,7 +759,7 @@
     <value>上</value>
   </data>
   <data name="Update_Available" xml:space="preserve">
-    <value>有可用更新</value>
+    <value>原作者有可用更新</value>
   </data>
   <data name="Vaporwave_Pink" xml:space="preserve">
     <value>蒸汽波粉</value>
@@ -2486,5 +2486,8 @@
   </data>
   <data name="Fan_Locked_QuietEco_Notice" xml:space="preserve">
     <value>在“安静”或“节能”模式下，风扇已自动锁定为“自动”，以保持低噪音运行。</value>
+  </data>
+  <data name="Custom_Edition_Updates" xml:space="preserve">
+    <value>本项目更新（定制版）</value>
   </data>
 </root>

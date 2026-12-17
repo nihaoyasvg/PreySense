@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -106,6 +107,21 @@ namespace PreySense.Frontend.Views
             bool opened = Services.UpdateCheckService.ShowUpdateWindow(Window.GetWindow(this) ?? Application.Current.MainWindow!);
             if (opened && Services.UpdateCheckService.State is (Services.UpdateState.Idle or Services.UpdateState.UpToDate or Services.UpdateState.Failed or Services.UpdateState.Cancelled))
                 _ = Services.UpdateCheckService.CheckNowAsync(userInitiated: true);
+        }
+
+        private void CustomEditionUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("https://github.com/nihaoyasvg/PreySense/releases")
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+                // Ignore shell launch failures
+            }
         }
 
         private void QuitButton_Click(object sender, RoutedEventArgs e)
