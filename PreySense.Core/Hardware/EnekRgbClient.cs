@@ -264,15 +264,6 @@ namespace PreySense
             _forceEnumerate = true;
             _nextEnumerateTicks = 0;
         }
-
-        /// <summary>Closes cached HID handles under the transport gate so the next write reopens fresh handles (e.g., after sleep/resume).</summary>
-        public void ForceReconnect()
-        {
-            lock (_lock)
-            {
-                if (_isDisposed) return;
-                CloseHandle();
-            }
         }
 
         #endregion
