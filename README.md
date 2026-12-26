@@ -4,11 +4,13 @@
 
 # PreySense (PHN16-72 Custom Edition)
 
-[Latest release](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fnihaoyasvg%2FPreySense%2Freleases%2Flatest)
+[[https://img.shields.io/github/v/release/nihaoyasvg/PreySense?label=Release]](https://github.com/nihaoyasvg/PreySense/releases/latest)
+[https://img.shields.io/badge/Co--designed%20with-Google%20Gemini-8E75B2?logo=googlegemini&logoColor=white]
+[https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4]
+[https://img.shields.io/badge/.NET-10-512BD4]
+[[https://img.shields.io/github/license/nihaoyasvg/PreySense]](LICENSE)
 
-[License](https://www.google.com/search?q=LICENSE)
-
-**A lightweight, single-window customization of**[**PreySense**](https://github.com/hammadzaigham/PreySense)**tailored for the Acer Predator Helios Neo 16 (PHN16-72).**
+**A lightweight, single-window customization of [PreySense](https://github.com/hammadzaigham/PreySense) tailored for the Acer Predator Helios Neo 16 (PHN16-72).**
 
 <a href="#english">English</a> · <a href="#简体中文">简体中文</a> · <a href="https://github.com/nihaoyasvg/PreySense/releases">发行版 / Releases</a>
 
