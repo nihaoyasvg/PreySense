@@ -69,15 +69,31 @@ public partial class MetricsWindow : UserControl
             finally { _isInitializing = false; }
         };
         OverlayBridge.EnabledChanged += OnOverlayEnabledChanged;
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         Unloaded += (_, _) =>
         {
             SetLivePowerDemand(false);
             OverlayBridge.EnabledChanged -= OnOverlayEnabledChanged;
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
             _settingsWorker.StopAsync(drainPending: true).GetAwaiter().GetResult();
             try { ConfigurationService.Instance.Flush(); }
             catch (Exception ex) { AppLogger.Error($"Metrics overlay settings flush failed: {ex}"); }
             DataContext = null;
         };
+    }
+
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => OnLanguageChanged(sender, e));
+            return;
+        }
+        if (!IsLoaded) return;
+        _isInitializing = true;
+        try { BuildColumnSlots(); }
+        finally { _isInitializing = false; }
     }
 
     private void OnOverlayEnabledChanged(bool enabled)
@@ -100,7 +116,7 @@ public partial class MetricsWindow : UserControl
 
     private void LoadSettings()
     {
-        var overlay = ConfigurationService.Instance.GetCurrent().Overlay;
+        var overlay = ConfigurationService.Instance.GetOverlaySettings();
         _slots = OverlayMetricCoupling.NormalizeToCoupled(overlay.Slots);
         CheckEnableOverlay.IsChecked = overlay.Enabled;
 
@@ -318,7 +334,7 @@ public partial class MetricsWindow : UserControl
     {
         if (_isInitializing || DropdownOverlayTheme.SelectedIndex < 0) return;
         var theme = (OverlayTheme)DropdownOverlayTheme.SelectedIndex;
-        if (theme == ConfigurationService.Instance.GetCurrent().Overlay.Theme) return;
+        if (theme == ConfigurationService.Instance.GetOverlaySettings().Theme) return;
         _isInitializing = true;
         IsEnabled = false;
         try

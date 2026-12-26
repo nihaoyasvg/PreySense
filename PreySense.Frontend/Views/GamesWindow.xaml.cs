@@ -39,6 +39,7 @@ public partial class GamesWindow : UserControl
         InitializeComponent();
         LibrarySettingsPopup.CustomPopupPlacementCallback = PlaceLibrarySettingsPopup;
         GameRowsControl.ItemsSource = _cardRows;
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         ApplyContentBasedHeight();
 
         Loaded += (_, _) =>
@@ -85,6 +86,7 @@ public partial class GamesWindow : UserControl
 
         Unloaded += (_, _) =>
         {
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
             LibrarySettingsPopup.IsOpen = false;
             FlushSteamGridDbApiKey();
             _isClosed = true;
@@ -180,6 +182,18 @@ public partial class GamesWindow : UserControl
             UpdateStatusBanner(LocalizationService.Get("Could_not_save_game_favorite"));
     }
 
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => OnLanguageChanged(sender, e));
+            return;
+        }
+        if (_isClosed || !IsLoaded) return;
+        RebuildLibraryItems();
+    }
+
     private void RebuildLibraryItems()
     {
         _allCardItems.Clear();
@@ -212,18 +226,18 @@ public partial class GamesWindow : UserControl
         var sort = Enum.IsDefined((GameLibrarySort)sortIndex)
             ? (GameLibrarySort)sortIndex
             : GameLibrarySort.NameAscending;
-        var sorted = GameCardItem.OrderBy(filtered, sort);
-
-        var list = sorted.ToList();
-        _cardRows.Clear();
-
-        for (int i = 0; i < list.Count; i += FixedColumns)
+        var list = GameCardItem.OrderBy(filtered, sort).ToList();
+        // Resetting the rows unloads realized covers and cancels their artwork requests.
+        if (!_cardRows.SelectMany(row => row.Items).SequenceEqual(list))
         {
-            int count = Math.Min(FixedColumns, list.Count - i);
-            _cardRows.Add(new GameCardRow(list.GetRange(i, count), FixedColumns));
+            _cardRows.Clear();
+            for (int i = 0; i < list.Count; i += FixedColumns)
+            {
+                int count = Math.Min(FixedColumns, list.Count - i);
+                _cardRows.Add(new GameCardRow(list.GetRange(i, count), FixedColumns));
+            }
+            UpdateScrollbarVisibility();
         }
-
-        UpdateScrollbarVisibility();
         int totalCount = _allCardItems.Count;
 
         if (list.Count == 0)
@@ -324,7 +338,7 @@ public partial class GamesWindow : UserControl
         _isLoadingSteamGridDbKey = true;
         try
         {
-            SteamGridDbApiKeyBox.Password = ConfigurationService.Instance.GetCurrent().Games?.SteamGridDbApiKey ?? string.Empty;
+            SteamGridDbApiKeyBox.Password = ConfigurationService.Instance.GetArtworkSettings().SteamGridDbApiKey ?? string.Empty;
         }
         finally
         {
@@ -380,7 +394,7 @@ public partial class GamesWindow : UserControl
         }
 
         string? nextKey = string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
-        string? currentKey = ConfigurationService.Instance.GetCurrent().Games?.SteamGridDbApiKey;
+        string? currentKey = ConfigurationService.Instance.GetArtworkSettings().SteamGridDbApiKey;
         string? normalizedCurrent = string.IsNullOrWhiteSpace(currentKey) ? null : currentKey.Trim();
 
         if (string.Equals(nextKey, normalizedCurrent, StringComparison.Ordinal))
@@ -425,8 +439,7 @@ public partial class GamesWindow : UserControl
         var dialog = new GameDiscoveryDialog(GameDiscoveryMode.FolderScan, _viewModel) { Owner = Window.GetWindow(this) ?? Application.Current.MainWindow };
         if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
         {
-            int added = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
-            UpdateStatusBanner(LocalizationService.Format(added == 1 ? "Imported_Game_One" : "Imported_Games_Many", added));
+            ShowImportResult(_viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles));
         }
     }
 
@@ -446,8 +459,7 @@ public partial class GamesWindow : UserControl
         var dialog = new GameDiscoveryDialog(GameDiscoveryMode.StoreImport, _viewModel, store) { Owner = Window.GetWindow(this) ?? Application.Current.MainWindow };
         if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
         {
-            int added = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
-            UpdateStatusBanner(LocalizationService.Format(added == 1 ? "Imported_Game_One" : "Imported_Games_Many", added));
+            ShowImportResult(_viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles));
         }
     }
 
@@ -589,4 +601,8 @@ public partial class GamesWindow : UserControl
             _isLaunching = false;
         }
     }
+
+    private void ShowImportResult(int? added) => UpdateStatusBanner(added is int count
+        ? LocalizationService.Format(count == 1 ? "Imported_Game_One" : "Imported_Games_Many", count)
+        : LocalizationService.Get("Settings_Save_Failed"));
 }

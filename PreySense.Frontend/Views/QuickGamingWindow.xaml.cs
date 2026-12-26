@@ -103,7 +103,7 @@ public partial class QuickGamingWindow : Window
                 int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtworkCard, 32);
                 var tuningCard = new GameCardItem(activeProfile);
                 ActiveArtworkCard.DataContext = tuningCard;
-                var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
+                var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetArtworkSettings();
                 var snapshot = activeProfile.Copy();
                 var token = _artworkLifetime.Token;
                 var warmed = GameArtworkBitmapCache.TryGet(snapshot, gamesConfig, decodeWidth, iconWidth);
@@ -361,26 +361,8 @@ public partial class QuickGamingWindow : Window
 
     private void OnGameFavoriteChanged(GameProfile profile)
     {
-        if (_allCards.FirstOrDefault(card => card.Profile.Id == profile.Id) is not { } changed)
-            return;
-
-        var focused = Keyboard.FocusedElement as Button;
-        var focusedCard = focused?.DataContext as GameCardItem;
-        bool favoriteButton = focused is not null &&
-            System.Windows.Automation.AutomationProperties.GetAutomationId(focused).StartsWith("QuickGaming.Favorite.", StringComparison.Ordinal);
-        changed.RefreshFavorite();
-        RefreshLibrary();
-        if (focusedCard is null || !IsActive)
-            return;
-
-        for (int row = 0; row < GameRows.Items.Count; row++)
-        {
-            int column = Array.IndexOf((GameCardItem[])GameRows.Items[row], focusedCard);
-            if (column < 0)
-                continue;
-            FocusCardButton(row, column, favoriteButton);
-            break;
-        }
+        // Last Played order and title filtering are independent of favorite state.
+        _allCards.FirstOrDefault(card => card.Profile.Id == profile.Id)?.RefreshFavorite();
     }
 
     private void ToggleFavorite_Click(object sender, RoutedEventArgs e)
@@ -407,15 +389,19 @@ public partial class QuickGamingWindow : Window
         }
 
         string query = hasGames ? SearchBox.Text.Trim() : string.Empty;
-        IEnumerable<GameCardItem> filtered = string.IsNullOrEmpty(query)
+        var filtered = string.IsNullOrEmpty(query)
             ? _allCards
-            : _allCards.Where(card => CultureInfo.CurrentUICulture.CompareInfo.IndexOf(card.DisplayName, query, CompareOptions.IgnoreCase) >= 0);
-        var cards = filtered.Chunk(3).ToArray();
-        LauncherViewport.SetRowCount(cards.Length);
-        GameRows.ItemsSource = cards;
-        GameRows.Visibility = cards.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            : _allCards.Where(card => CultureInfo.CurrentUICulture.CompareInfo.IndexOf(
+                card.DisplayName, query, CompareOptions.IgnoreCase) >= 0).ToArray();
+        if (GameRows.ItemsSource is not GameCardItem[][] rows || !rows.SelectMany(row => row).SequenceEqual(filtered))
+        {
+            var cards = filtered.Chunk(3).ToArray();
+            LauncherViewport.SetRowCount(cards.Length);
+            GameRows.ItemsSource = cards;
+        }
+        GameRows.Visibility = filtered.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyLibraryPanel.Visibility = hasGames ? Visibility.Collapsed : Visibility.Visible;
-        EmptyText.Visibility = hasGames && cards.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyText.Visibility = hasGames && filtered.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ArtworkLoaded(object sender, RoutedEventArgs e) => _artworkLoader.Track(sender, e);
@@ -434,7 +420,8 @@ public partial class QuickGamingWindow : Window
         };
         if (picker.ShowDialog(this) != true)
             return;
-        _ = _viewModel.AddGameProfilePath(picker.FileName);
+        if (_viewModel.AddGameProfilePath(picker.FileName) is null)
+            ShowStatus("Settings_Save_Failed");
     }
 
     private void ImportMenuButton_Click(object sender, RoutedEventArgs e)
@@ -467,8 +454,9 @@ public partial class QuickGamingWindow : Window
     {
         using var scope = AutoHideScope.Enter();
         var dialog = new GameDiscoveryDialog(mode, _viewModel, store) { Owner = this };
-        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
-            _ = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
+        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0 &&
+            _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles) is null)
+            ShowStatus("Settings_Save_Failed");
     }
 
     private void LaunchGame(object sender, RoutedEventArgs e)

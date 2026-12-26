@@ -21,6 +21,7 @@ public enum LightingSinkSyncMode
     SyncWithKeyboard,
     IndependentStatic,
     IndependentHardwareEffect,
+    IndependentSoftwareEffect,
     Off,
     /// <summary>Device is managed independently outside the unified keyboard render loop.</summary>
     External,
@@ -48,6 +49,12 @@ public sealed record LightingSinkConfig
     public int HardwareDirection { get; init; }
 
     public bool HardwareRandomColors { get; set; }
+
+    /// <summary>Independent software effect instance for <see cref="LightingSinkSyncMode.IndependentSoftwareEffect"/>.</summary>
+    public IEffect? SoftwareEffect { get; init; }
+
+    /// <summary>Effect parameters for <see cref="SoftwareEffect"/>.</summary>
+    public EffectSettings? SoftwareEffectSettings { get; init; }
 }
 
 /// <summary>
@@ -73,8 +80,12 @@ public interface ILightingTransportSink
     /// <summary>Applies static per-LED colors (length matching <see cref="LedCount"/> or 1) at <paramref name="brightnessPercent"/> (0..100).</summary>
     bool ApplyStatic(IReadOnlyList<Rgb> ledColors, int brightnessPercent);
 
-    /// <summary>Activates a built-in hardware effect on the target device.</summary>
+    /// <summary>Activates a built-in hardware effect on the target device using a device-native mode ID.</summary>
     bool ApplyHardwareEffect(int modeId, Rgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors);
+
+    /// <summary>Activates a built-in <see cref="BuiltInEffect"/> when syncing with a keyboard hardware effect.</summary>
+    bool ApplyBuiltInHardwareEffect(BuiltInEffect effect, Rgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors) =>
+        ApplyHardwareEffect((int)effect, color, speedPercent, brightnessPercent, direction, randomColors);
 }
 
 /// <summary>Zero-allocation projection helpers from 128-cell <see cref="Frame"/> to sink LED buffers.</summary>

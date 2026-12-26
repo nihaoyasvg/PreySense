@@ -129,7 +129,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             _host.SetOverlayEffect(id);
             if (!_isSyncing)
                 _main.LightingOverlayEffectId = id;
-            OnPropertyChanged(nameof(ShowColorControls));
+            NotifyVisibilityProperties();
         }
     }
 
@@ -202,21 +202,65 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     public bool ShowPerKeyHardwareBrightnessControl => IsPerKeyHardwareMode;
 
-    public bool ShowColorControls =>
+    private LightingEffectDescriptor? ActiveOverlayDescriptor =>
+        ShowOverlaySelector && SelectedOverlay is { Id: not "__NONE__" } overlay ? overlay : null;
+
+    private bool IsOverlayAutoColorActive =>
+        ShowOverlayAutoColor && _main.IsOverlayAutoColor;
+
+    private bool BaseUsesPrimaryColor =>
         !IsModeSelected
-        && (SelectedEffect?.Id is "static" or "kb-static" or "nitro-type-ripple" or "nitro-type-flash" or "reactive" or "ripple"
-            || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true));
+        && (SelectedEffect?.Id is "static" or "kb-static"
+            || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true)
+            || (IsZoneKeyboard && SelectedEffect is { IsHardwareEffect: true, UsesColor: true })
+            || (SelectedEffect is { IsHardwareEffect: false, UsesColor: true }));
+
+    private bool BaseUsesSecondaryColor =>
+        !IsModeSelected
+        && (SelectedEffect is { IsHardwareEffect: false, UsesColor2: true });
+
+    public bool ShowPrimaryColor => BaseUsesPrimaryColor;
+
+    public bool ShowSecondaryColor => BaseUsesSecondaryColor;
+
+    public int ColorSlotCount => IsModeSelected ? 0 : Math.Max(
+        (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0),
+        BaseUsesPrimaryColor || BaseUsesSecondaryColor ? (SelectedEffect?.PaletteColorCount ?? 0) : 0);
+
+    public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor || ShowAutoColor;
 
     public bool ShowAutoColor =>
-        !IsModeSelected
-        && ShowColorControls
-        && (SelectedEffect?.Id is "nitro-type-ripple" or "nitro-type-flash" or "reactive" or "ripple"
-            || (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors));
+        !IsModeSelected && ((SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true })
+            || (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
+                && _main.SelectedLightingDeviceMode?.SupportsColorFields == true));
+
+    public bool ShowOverlaySettingsButton =>
+        ActiveOverlayDescriptor is { } ov
+        && (ov.UsesColor || ov.UsesColor2 || ov.SupportsAutoColor);
+
+    public bool ShowOverlayAutoColor =>
+        ActiveOverlayDescriptor?.SupportsAutoColor == true;
+
+    public bool ShowOverlayPrimaryColor =>
+        ActiveOverlayDescriptor is { } ov
+        && !IsOverlayAutoColorActive
+        && (ov.UsesColor || ov.UsesColor2);
+
+    public bool ShowOverlaySecondaryColor =>
+        ActiveOverlayDescriptor is { } ov
+        && !IsOverlayAutoColorActive
+        && ov.ColorCount >= 2;
+
+    public int OverlayColorSlotCount => ActiveOverlayDescriptor is null || IsOverlayAutoColorActive
+        ? 0
+        : ActiveOverlayDescriptor.PaletteColorCount > 0
+            ? ActiveOverlayDescriptor.PaletteColorCount
+            : (ShowOverlayPrimaryColor ? 1 : 0) + (ShowOverlaySecondaryColor ? 1 : 0);
 
     public bool ShowSpeedControl =>
         !IsModeSelected
         && SelectedEffect is { SupportsSpeed: true, UsesAudio: false, UsesKeys: false }
-        && SelectedEffect.Category is not (LightingCategoryIds.Music or LightingCategoryIds.Typing)
+        && SelectedEffect.Category is not (LightingCategoryIds.Music or LightingCategoryIds.Typing or LightingCategoryIds.Screen)
         && !string.Equals(_main.LightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
 
     public bool ShowHardwareSpeedControl =>
@@ -251,12 +295,32 @@ public sealed class LightingEditorViewModel : ObservableObject
     public void NotifyZoneSyncChanged() =>
         OnPropertyChanged(nameof(ShowZoneBrightness));
 
+    public void NotifyOverlayColorChanged()
+    {
+        OnPropertyChanged(nameof(ShowOverlaySettingsButton));
+        OnPropertyChanged(nameof(ShowOverlayAutoColor));
+        OnPropertyChanged(nameof(ShowOverlayPrimaryColor));
+        OnPropertyChanged(nameof(ShowOverlaySecondaryColor));
+        OnPropertyChanged(nameof(OverlayColorSlotCount));
+    }
+
+    public void NotifyAutoColorChanged()
+    {
+        OnPropertyChanged(nameof(ShowPrimaryColor));
+        OnPropertyChanged(nameof(ShowSecondaryColor));
+        OnPropertyChanged(nameof(ColorSlotCount));
+        OnPropertyChanged(nameof(ShowColorControls));
+        OnPropertyChanged(nameof(ShowPaintActions));
+    }
+
     public bool ShowPaintTools =>
         !IsModeSelected
         && (SelectedEffect?.Id is "static" or "custom" || (_main.IsPerKeyKeyboard && _main.IsDirectLightingDeviceMode));
 
     public bool ShowPaintActions =>
         ShowColorControls && ShowPaintTools;
+
+    public bool ShowEditEffectAsAnimation => !IsModeSelected && SelectedEffect?.CanEditAsAnimation == true;
 
     public bool ShowAnimationQuickAction =>
         SelectedEffect?.Id == "animation";
@@ -266,50 +330,54 @@ public sealed class LightingEditorViewModel : ObservableObject
         get
         {
             if (MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
-                return SelectedEffect?.DisplayName ?? _main.ActiveEffectName;
+                return SelectedEffect?.LocalizedName ?? _main.ActiveEffectName;
             if (_main.IsPerKeyKeyboard)
             {
-                if (_main.IsModeKeyFollowMode) return LocalizationService.Get("Lighting_Follow_Power_Mode");
+                if (_main.IsModeKeyFollowMode) return LocalizationService.Get("Mode");
                 if (_main.IsDirectLightingDeviceMode)
-                    return SelectedEffect?.DisplayName ?? LocalizationService.Get("Static");
-                return _main.SelectedLightingDeviceMode?.Name ?? LocalizationService.Get("Static");
+                    return SelectedEffect?.LocalizedName ?? LocalizationService.Get("Static");
+                return _main.SelectedLightingDeviceMode is { } mode
+                    ? MainViewModel.LocalizeSecondaryModeName(mode.Name)
+                    : LocalizationService.Get("Static");
             }
             if (IsFollowModeTag(_main.LightingEffectTag))
-                return LocalizationService.Get("Lighting_Follow_Power_Mode");
-            return SelectedEffect?.DisplayName ?? _main.ActiveEffectName;
+                return LocalizationService.Get("Mode");
+            return SelectedEffect?.LocalizedName ?? _main.ActiveEffectName;
         }
     }
 
     public void RefreshLocalization()
     {
-        bool wasSyncing = _isSyncing;
+        if (_isSyncing) return;
         _isSyncing = true;
         try
         {
-            string? selectedEffectId = _selectedEffect?.Id;
-            string? selectedOverlayId = _selectedOverlay?.Id;
+            string? selectedId = _selectedEffect?.Id;
+            string? overlayId = _selectedOverlay?.Id;
+            RefreshSoftwareEffects(forceReset: true);
+            ApplyQuickFilter();
+            RefreshFavorites();
+            RefreshOverlays(forceReset: true);
 
-            AllKeyboardEffects.Clear();
-            RefreshCatalog();
-
-            if (!string.IsNullOrWhiteSpace(selectedEffectId))
+            if (!string.IsNullOrEmpty(selectedId))
             {
-                _selectedEffect = AllKeyboardEffects.FirstOrDefault(e => string.Equals(e.Id, selectedEffectId, StringComparison.OrdinalIgnoreCase))
+                _selectedEffect = AllKeyboardEffects.FirstOrDefault(e => string.Equals(e.Id, selectedId, StringComparison.OrdinalIgnoreCase))
                     ?? AllKeyboardEffects.FirstOrDefault();
                 OnPropertyChanged(nameof(SelectedEffect));
             }
-            if (!string.IsNullOrWhiteSpace(selectedOverlayId))
+
+            if (!string.IsNullOrEmpty(overlayId))
             {
-                _selectedOverlay = OverlayEffects.FirstOrDefault(e => string.Equals(e.Id, selectedOverlayId, StringComparison.OrdinalIgnoreCase))
+                _selectedOverlay = OverlayEffects.FirstOrDefault(e => string.Equals(e.Id, overlayId, StringComparison.OrdinalIgnoreCase))
                     ?? OverlayEffects.FirstOrDefault();
                 OnPropertyChanged(nameof(SelectedOverlay));
             }
-            OnPropertyChanged(nameof(ActiveEffectTitle));
             OnPropertyChanged(nameof(TopologyBadgeText));
+            OnPropertyChanged(nameof(ActiveEffectTitle));
         }
         finally
         {
-            _isSyncing = wasSyncing;
+            _isSyncing = false;
         }
     }
 
@@ -326,28 +394,30 @@ public sealed class LightingEditorViewModel : ObservableObject
         RefreshOverlays();
     }
 
-    private void RefreshSoftwareEffects()
+    private void RefreshSoftwareEffects(bool forceReset = false)
     {
         var modeDescriptor = new LightingEffectDescriptor(
             Id: "mode",
-            DefaultName: LocalizationService.Get("Lighting_Follow_Power_Mode"),
+            DefaultName: "Mode",
             Category: LightingCategoryIds.Basic,
+            LocalizationKey: "Mode",
             UsesColor: false,
             UsesColor2: false,
             IsHardwareEffect: true,
             HardwareTag: "MODE",
             SupportsSpeed: false);
 
+        if (_main.IsPerKeyKeyboard && _main.SelectedLightingDevice is { } keyboard && _host is LocalLightingEditorHost local)
+            local.SetPerKeyKeyboard(keyboard);
         var effects = _host.GetEffects(Topology);
-        bool matches = AllKeyboardEffects.Count == effects.Count + 1
+        bool matches = !forceReset && AllKeyboardEffects.Count == effects.Count + 1
             && string.Equals(AllKeyboardEffects[0].Id, modeDescriptor.Id, StringComparison.Ordinal)
             && string.Equals(AllKeyboardEffects[0].DefaultName, modeDescriptor.DefaultName, StringComparison.Ordinal);
         if (matches)
         {
             for (int i = 0; i < effects.Count; i++)
             {
-                if (!string.Equals(AllKeyboardEffects[i + 1].Id, effects[i].Id, StringComparison.Ordinal)
-                    || !string.Equals(AllKeyboardEffects[i + 1].DefaultName, effects[i].DefaultName, StringComparison.Ordinal))
+                if (AllKeyboardEffects[i + 1] != effects[i])
                 {
                     matches = false;
                     break;
@@ -385,6 +455,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             var c2 = LightingRgb.ParseOrDefault(_main.SecondaryHexColor, LightingRgb.SecondaryPink);
             _host.Settings.Color = c1;
             _host.Settings.Color2 = c2;
+            SyncExtendedColors();
             _host.Settings.AutoColor = IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
                 ? _main.DeviceLightingRandomColors
                 : _main.IsLightingAutoColor;
@@ -412,6 +483,7 @@ public sealed class LightingEditorViewModel : ObservableObject
                 ? OverlayEffects.FirstOrDefault()
                 : OverlayEffects.FirstOrDefault(o => string.Equals(o.Id, ovId, StringComparison.OrdinalIgnoreCase))
                   ?? OverlayEffects.FirstOrDefault();
+            SyncOverlayColors();
 
             if (_main.IsPerKeyKeyboard)
             {
@@ -452,6 +524,14 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsPerKeyHardwareMode));
         OnPropertyChanged(nameof(ShowPerKeyHardwareBrightnessControl));
         OnPropertyChanged(nameof(ShowOverlaySelector));
+        OnPropertyChanged(nameof(ShowOverlaySettingsButton));
+        OnPropertyChanged(nameof(ShowOverlayAutoColor));
+        OnPropertyChanged(nameof(ShowOverlayPrimaryColor));
+        OnPropertyChanged(nameof(ShowOverlaySecondaryColor));
+        OnPropertyChanged(nameof(OverlayColorSlotCount));
+        OnPropertyChanged(nameof(ShowPrimaryColor));
+        OnPropertyChanged(nameof(ShowSecondaryColor));
+        OnPropertyChanged(nameof(ColorSlotCount));
         OnPropertyChanged(nameof(ShowColorControls));
         OnPropertyChanged(nameof(ShowAutoColor));
         OnPropertyChanged(nameof(ShowSpeedControl));
@@ -465,14 +545,55 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPaintTools));
         OnPropertyChanged(nameof(ShowPaintActions));
         OnPropertyChanged(nameof(ShowAnimationQuickAction));
+        OnPropertyChanged(nameof(ShowEditEffectAsAnimation));
         OnPropertyChanged(nameof(ActiveEffectTitle));
     }
 
     public void SelectEffectFromStudio(LightingEffectDescriptor effect)
     {
-        if (_main.RgbBrightness <= 0)
-            _main.RgbBrightness = 100;
         SelectedEffect = effect;
+    }
+
+    public void SyncExtendedColors()
+    {
+        _host.Settings.Color3 = LightingRgb.ParseOrDefault(_main.ThirdHexColor, new(140, 0, 255));
+        _host.Settings.Color4 = LightingRgb.ParseOrDefault(_main.FourthHexColor, new(0, 255, 60));
+    }
+
+    public void SyncOverlayColors()
+    {
+        _host.Settings.OverlayColor = LightingRgb.ParseOrDefault(_main.OverlayHexColor, LightingRgb.SecondaryPink);
+        _host.Settings.OverlayColor2 = LightingRgb.ParseOrDefault(_main.OverlaySecondaryHexColor, LightingRgb.PredatorTeal);
+        _host.Settings.OverlayColor3 = LightingRgb.ParseOrDefault(_main.OverlayThirdHexColor, new(140, 0, 255));
+        _host.Settings.OverlayColor4 = LightingRgb.ParseOrDefault(_main.OverlayFourthHexColor, new(0, 255, 60));
+        _host.Settings.OverlayAutoColor = _main.IsOverlayAutoColor;
+    }
+
+    public void UpdateOverlayColor(int slot, LightingRgb color)
+    {
+        string hex = color.ToHex();
+        switch (slot)
+        {
+            case 1: _main.OverlaySecondaryHexColor = hex; break;
+            case 2: _main.OverlayThirdHexColor = hex; break;
+            case 3: _main.OverlayFourthHexColor = hex; break;
+            default: _main.OverlayHexColor = hex; break;
+        }
+        SyncOverlayColors();
+    }
+
+    public void UpdateOverlayAutoColor(bool autoColor)
+    {
+        _main.IsOverlayAutoColor = autoColor;
+        _host.Settings.OverlayAutoColor = autoColor;
+        NotifyOverlayColorChanged();
+    }
+
+    public void UpdateExtendedColor(int slot, LightingRgb color)
+    {
+        if (slot == 2) _main.ThirdHexColor = color.ToHex();
+        else if (slot == 3) _main.FourthHexColor = color.ToHex();
+        SyncExtendedColors();
     }
 
     public void UpdateColors(LightingRgb color1, LightingRgb color2, bool autoColor)
@@ -486,6 +607,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             _main.DeviceLightingRandomColors = autoColor;
         else
             _main.IsLightingAutoColor = autoColor;
+        NotifyAutoColorChanged();
 
         if (_main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
         {
@@ -562,6 +684,8 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     private void ApplySelectedEffectToMain(LightingEffectDescriptor effect)
     {
+        if (!_main.IsKeyboardLightingEnabled)
+            _main.IsKeyboardLightingEnabled = true;
         bool wasSoftware = MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag);
         _host.SelectEffect(effect.Id);
         if (effect.Id == "mode")
@@ -586,9 +710,9 @@ public sealed class LightingEditorViewModel : ObservableObject
                 && int.TryParse(effect.HardwareTag.AsSpan(3), out int hwModeId))
             {
                 var mode = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == hwModeId);
-                bool modeChanged = mode != null && !ReferenceEquals(_main.SelectedLightingDeviceMode, mode);
-                if (mode != null)
-                    _main.SelectedLightingDeviceMode = mode;
+                if (mode is null) return;
+                bool modeChanged = !ReferenceEquals(_main.SelectedLightingDeviceMode, mode);
+                _main.SelectedLightingDeviceMode = mode;
                 _main.SetLightingEffect(effect.HardwareTag);
                 if (wasSoftware || !modeChanged)
                     _main.RequestDeviceLightingApply();
@@ -641,24 +765,8 @@ public sealed class LightingEditorViewModel : ObservableObject
             if (_main.IsModeKeyFollowMode) return "mode";
             if (_main.IsDirectLightingDeviceMode)
                 return "static";
-            int modeVal = _main.SelectedLightingDeviceMode?.Value ?? 0;
-            return modeVal switch
-            {
-                1 => "kb-static",
-                2 => "kb-breathing",
-                3 => "kb-wave",
-                5 => "kb-snake",
-                6 => "kb-ripple",
-                8 => "kb-neon",
-                10 => "kb-raindrop",
-                18 => "kb-lightning",
-                37 => "kb-spot",
-                38 => "kb-star",
-                39 => "kb-fireball",
-                40 => "kb-snow",
-                41 => "kb-heartbeat",
-                _ => "static"
-            };
+            string hardwareTag = $"HW:{_main.SelectedLightingDeviceMode?.Value}";
+            return AllKeyboardEffects.FirstOrDefault(fx => fx.HardwareTag == hardwareTag)?.Id ?? "static";
         }
 
         if (IsFollowModeTag(tag)) return "mode";
@@ -720,12 +828,15 @@ public sealed class LightingEditorViewModel : ObservableObject
         }
     }
 
-    private void RefreshOverlays()
+    private void RefreshOverlays(bool forceReset = false)
     {
-        OverlayEffects.Clear();
-        OverlayEffects.Add(new LightingEffectDescriptor("__NONE__", LocalizationService.Get("None"), LightingCategoryIds.Basic));
-        foreach (var ov in _host.GetOverlayEffects(Topology))
-            OverlayEffects.Add(ov);
+        if (forceReset || OverlayEffects.Count == 0)
+        {
+            OverlayEffects.Clear();
+            OverlayEffects.Add(new LightingEffectDescriptor("__NONE__", "None", LightingCategoryIds.Basic, LocalizationKey: "None"));
+            foreach (var ov in _host.GetOverlayEffects(Topology))
+                OverlayEffects.Add(ov);
+        }
         _selectedOverlay ??= OverlayEffects.FirstOrDefault();
         OnPropertyChanged(nameof(SelectedOverlay));
     }
@@ -738,8 +849,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         {
             if (_selectedCategory != "__ALL__" && !string.Equals(fx.Category, _selectedCategory, StringComparison.Ordinal))
                 continue;
-            if (query.Length > 0 && !LightingEffectLocalization.MatchesSearch(fx.Id, fx.DefaultName, query)
-                && !fx.Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+            if (!fx.MatchesSearch(query))
                 continue;
             QuickEffects.Add(fx);
         }

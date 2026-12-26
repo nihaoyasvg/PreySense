@@ -272,7 +272,7 @@ namespace PreySense.Frontend
             _configuration = Core.Configuration.ConfigurationService.Instance;
             Services.LocalizationService.Initialize();
             _configuration.ConfigurationChanged += OnConfigurationChanged;
-            var initialGeneral = _configuration.GetCurrent().General;
+            var initialGeneral = _configuration.GetGeneralSettings();
             AppLogger.SetDebugLogging(initialGeneral.DebugLogging);
             Core.Services.TemperatureDisplay.SetPreference(initialGeneral.TemperatureUnit);
             Services.ThemeManager.LoadAndApply();
@@ -357,7 +357,8 @@ namespace PreySense.Frontend
                 mainWindow.ShowDashboard();
             }
             _startupCompleted = true;
-            AppLogger.Info($"PreySense {typeof(App).Assembly.GetName().Version} started (minimized={startMinimized}).");
+            Services.GameArtworkBitmapCache.ScheduleWarmup(mainWindow, viewModel, _startupBackgroundCts.Token);
+            AppLogger.Info($"PreySense {typeof(App).Assembly.GetName().Version} started (PID {Environment.ProcessId}, minimized={startMinimized}).");
         }
 
         private static void OnConfigurationChanged(object? sender, Core.Configuration.ConfigurationChangeEventArgs e)
@@ -369,10 +370,17 @@ namespace PreySense.Frontend
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
             base.OnSessionEnding(e);
-            if (e.Cancel || _sessionEnding || MainWindow?.DataContext is not ViewModels.MainViewModel vm)
+            if (e.Cancel || _sessionEnding)
                 return;
 
             _sessionEnding = true;
+            AppLogger.Info($"PreySense session ending (PID {Environment.ProcessId}, reason={e.ReasonSessionEnding}).");
+            if (MainWindow?.DataContext is not ViewModels.MainViewModel vm)
+            {
+                AppLogger.Flush(TimeSpan.FromMilliseconds(500));
+                return;
+            }
+
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             var cleanup = vm.PrepareGameModeShutdownAsync(deadline.Token);
             if (!cleanup.IsCompleted)
@@ -390,13 +398,15 @@ namespace PreySense.Frontend
             }
             if (!cleanup.IsCompletedSuccessfully)
                 AppLogger.Error("Session-ending game restoration did not complete within the shutdown budget.");
+            AppLogger.Flush(TimeSpan.FromMilliseconds(500));
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
-            if (_diagnosticOnly)
+            if (_diagnosticOnly || !_ownsSingleInstanceMutex)
             {
                 AppLogger.Shutdown();
+                _singleInstanceMutex?.Dispose();
                 base.OnExit(e);
                 return;
             }
@@ -414,7 +424,7 @@ namespace PreySense.Frontend
             catch (Exception ex) { AppLogger.Error($"Application exit cleanup failed: {ex}"); }
             finally
             {
-                AppLogger.Info("PreySense shutting down.");
+                AppLogger.Info($"PreySense shutting down (PID {Environment.ProcessId}).");
                 if (_configuration is { } configuration)
                 {
                     configuration.ConfigurationChanged -= OnConfigurationChanged;

@@ -219,7 +219,8 @@ public partial class MainViewModel
     {
         try
         {
-            int? watts = TuningStore.GetCurrent().Tuning.AdapterPowerLimitWatts;
+            var tuning = TuningStore.GetTuningSettings();
+            int? watts = tuning.AdapterPowerLimitWatts;
             if (watts is not int target)
                 return;
 
@@ -247,12 +248,18 @@ public partial class MainViewModel
             var applicability = service.GetBarrelPresetApplicability();
             UpdateBarrelApplicability(applicability);
 
-            var result = service.TryReconcileConfiguredBarrelPreset(target);
+            // Configs from AdapterPowerPresetVersion >= 1 already had legacy unconfirmed 330 W cleared,
+            // so a saved higher preset reflects prior user confirmation alongside explicit ConfirmedWatts.
+            bool ratedConfirmed = tuning.AdapterPowerLimitConfirmedWatts >= target
+                || (tuning.AdapterPowerPresetVersion >= 1 && tuning.AdapterPowerLimitConfirmedWatts is null);
+            var result = service.TryReconcileConfiguredBarrelPreset(target, ratedConfirmed);
             if (result.Success)
             {
                 _adapterPowerLimitRequestedWatts = target;
                 _adapterPowerLimitReadbackCode = result.ReadbackCode;
                 _adapterPowerLimitReadbackWatts = result.ReadbackWatts;
+                if (ratedConfirmed && _barrelAdapterPresetInlet == PowerInletKind.Barrel)
+                    _confirmedAdapterCapacityWatts = Math.Max(_confirmedAdapterCapacityWatts, target);
                 AppLogger.Log($"Adapter power limit restored to {target} W (EC register readback only).");
             }
             else
@@ -391,7 +398,7 @@ public partial class MainViewModel
 
             // Prefer the configured ACTP preference for the slider when live writes are deferred.
             if (!result.applicability.CanApply &&
-                TuningStore.GetCurrent().Tuning.AdapterPowerLimitWatts is int configured &&
+                TuningStore.GetTuningSettings().AdapterPowerLimitWatts is int configured &&
                 AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, configured))
             {
                 _adapterPowerLimitRequestedWatts = configured;
@@ -466,7 +473,8 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(AdapterPowerLimitRequestedWatts));
         OnPropertyChanged(nameof(AdapterPowerLimitReadbackText));
 
-        bool capacityEstablished = watts <= _confirmedAdapterCapacityWatts &&
+        int persistedConfirmed = TuningStore.GetTuningSettings().AdapterPowerLimitConfirmedWatts ?? 0;
+        bool capacityEstablished = watts <= Math.Max(_confirmedAdapterCapacityWatts, persistedConfirmed) &&
             _barrelAdapterPresetInlet == PowerInletKind.Barrel;
         try
         {
@@ -530,9 +538,21 @@ public partial class MainViewModel
         {
             var service = CreateAdapterPowerLimitService();
             var applicability = service.GetBarrelPresetApplicability();
-            var apply = service.ApplyPreset(watts, confirmedInlet.HasValue && confirmedInlet == applicability.Inlet);
+            bool confirmed = confirmedInlet.HasValue && confirmedInlet == applicability.Inlet;
+            var apply = service.ApplyPreset(watts, confirmed);
             if (apply.Success)
-                TuningStore.Update(cfg => cfg.Tuning.AdapterPowerLimitWatts = watts);
+            {
+                TuningStore.Update(cfg =>
+                {
+                    cfg.Tuning.AdapterPowerLimitWatts = watts;
+                    if (confirmed)
+                    {
+                        cfg.Tuning.AdapterPowerPresetVersion = Math.Max(1, cfg.Tuning.AdapterPowerPresetVersion);
+                        cfg.Tuning.AdapterPowerLimitConfirmedWatts = Math.Max(
+                            cfg.Tuning.AdapterPowerLimitConfirmedWatts ?? 0, watts);
+                    }
+                });
+            }
             return (apply, service.GetBarrelPresetApplicability());
         }
     }

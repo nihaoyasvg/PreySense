@@ -28,6 +28,7 @@ namespace PreySense.Frontend.ViewModels
         private bool _nvidiaAdapterPresent;
         private bool _ddsInitializationMayRecover;
         private int _biosMuxProbeStarted;
+        private int _bootGpuRecoveryStarted;
         private int? _nvidiaRestorePollMaxAttempts;
         private int? _nvidiaRestorePollDelayMs;
         private int? _gpuAdapterRefreshMaxAttempts;
@@ -160,14 +161,6 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        private static string GetLocalizedGpuModeName(int mode) => mode switch
-        {
-            2 => LocalizationService.Get("Advanced_Optimus"),
-            1 => LocalizationService.Get("Auto"),
-            0 => LocalizationService.Get("Optimus"),
-            _ => "—"
-        };
-
         partial void OnIsGpuModeDisabledOnBatteryChanged(bool value)
         {
             if (_suppressPowerProfile || _isRestoringSession || _disposed)
@@ -177,6 +170,7 @@ namespace PreySense.Frontend.ViewModels
 
         public bool IsGpuModeLockedOnBattery =>
             IsGpuModeDisabledOnBattery && _currentPowerSource == PowerSourceKind.Battery;
+
 
         public GpuModeCapabilities GpuCapabilities => GpuModeCapabilityEvaluator.Evaluate(
             isPending: _isGpuDetectionPending,
@@ -195,8 +189,8 @@ namespace PreySense.Frontend.ViewModels
         public bool? IsBiosMuxHardwareSupported => GpuCapabilities.IsBiosMuxSupported;
         public bool IsGpuIgpuOnlyActive => NvidiaDisplayDisabled == true;
         public bool ShowAutoTile => true;
-        public bool ShowDdsGpuTiles => _wasDdsSupported == true || (_isDdsAvailable == true && !IsDdsUnsupported(_lastDdsStatus));
         public bool ShowIgpuOnlyTile => true;
+        public bool ShowDdsGpuTiles => true;
         public bool ShowBiosDiscreteGpuTile => true;
         public bool ShowGpuModeSection => true;
         public bool IsAutoTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.Auto.IsEnabled;
@@ -204,17 +198,12 @@ namespace PreySense.Frontend.ViewModels
         public bool IsOptimusTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.Optimus.IsEnabled;
         public bool IsAdvancedOptimusTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.AdvancedOptimus.IsEnabled;
         public bool IsBiosDiscreteTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.DgpuOnly.IsEnabled;
-        public string? AutoTileTooltip => GetGpuTileTooltip(GpuCapabilities.Auto.Reason);
-        public string? IgpuOnlyTileTooltip => GetGpuTileTooltip(GpuCapabilities.IgpuOnly.Reason);
-        public string? OptimusTileTooltip => GetGpuTileTooltip(GpuCapabilities.Optimus.Reason);
-        public string? AdvancedOptimusTileTooltip => GetGpuTileTooltip(GpuCapabilities.AdvancedOptimus.Reason);
-        public string? BiosDiscreteTileTooltip => GetGpuTileTooltip(GpuCapabilities.DgpuOnly.Reason);
-
-        private string? GetGpuTileTooltip(string? capabilityReason) =>
-            IsGpuModeLockedOnBattery
-                ? LocalizationService.Get("GpuMode_Requires_Ac_Power")
-                : capabilityReason;
-        public int GpuModeTileColumns => (ShowAutoTile ? 1 : 0) + (ShowDdsGpuTiles ? 2 : 0) + (ShowIgpuOnlyTile ? 1 : 0) + (ShowBiosDiscreteGpuTile ? 1 : 0);
+        public string? AutoTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.Auto.Reason;
+        public string? IgpuOnlyTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.IgpuOnly.Reason;
+        public string? OptimusTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.Optimus.Reason;
+        public string? AdvancedOptimusTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.AdvancedOptimus.Reason;
+        public string? BiosDiscreteTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.DgpuOnly.Reason;
+        public int GpuModeTileColumns => 5;
 
         // GPU selection flags (0=Optimus, 1=Automatic, 2=NVIDIA Only)
         public bool IsGpuEnduranceActive => !IsBiosDiscreteGpuActive && ActiveGpuMuxMode == 0;
@@ -305,11 +294,47 @@ namespace PreySense.Frontend.ViewModels
         {
             if (_disposed || _isGpuDetectionPending || ActiveGpuMuxMode >= 0 ||
                 IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
-                !Volatile.Read(ref _nvidiaAdapterPresent) || IsDdsUnsupported(_lastDdsStatus) ||
-                Volatile.Read(ref _gpuSwitchInProgress) != 0)
+                Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                (_firmwareGpuMuxMode.HasValue && IsDdsUnsupported(_lastDdsStatus)) ||
+                ShouldDeferBootOrActivationGpuProbe())
                 return;
 
             _ = RefreshGpuCapabilitiesAsync(passive: true);
+        }
+
+        private bool ShouldDeferBootOrActivationGpuProbe()
+        {
+            if (ShouldDeferBackgroundNvidiaAccessDuringGameExit())
+                return true;
+            if (_exclusiveGameSession?.Phase is PreySense.Core.Games.GameSessionPhase.Activating or
+                PreySense.Core.Games.GameSessionPhase.Active)
+                return true;
+            return false;
+        }
+
+        internal async Task RecoverBootGpuDiscoveryAsync(int[]? retryDelaysMs = null)
+        {
+            if (Interlocked.CompareExchange(ref _bootGpuRecoveryStarted, 1, 0) != 0)
+                return;
+
+            int[] delays = retryDelaysMs ?? [1000, 2000, 3000, 5000, 8000];
+            foreach (int delayMs in delays)
+            {
+                if (delayMs > 0)
+                    await Task.Delay(delayMs).ConfigureAwait(false);
+
+                if (_disposed || ActiveGpuMuxMode >= 0 || IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
+                    Volatile.Read(ref _gpuSwitchInProgress) != 0)
+                    return;
+
+                if (_firmwareGpuMuxMode.HasValue && IsDdsUnsupported(_lastDdsStatus))
+                    return;
+
+                if (ShouldDeferBootOrActivationGpuProbe() || _isGpuDetectionPending)
+                    continue;
+
+                await RefreshGpuCapabilitiesAsync(passive: true).ConfigureAwait(false);
+            }
         }
 
         internal void RefreshGpuPolicyOnDashboardActivation()
@@ -365,7 +390,7 @@ namespace PreySense.Frontend.ViewModels
                     }).ConfigureAwait(false);
 
                     if (result is not { } state || state.biosDiscrete || state.nvidiaDisabled == true ||
-                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds))
+                        HasKnownDdsSelection(state.dds) || (IsDdsUnsupported(state.dds) && _firmwareGpuMuxMode != null))
                         break;
 
                     if (attempt + 1 < attempts)
@@ -447,8 +472,8 @@ namespace PreySense.Frontend.ViewModels
 
         private void NotifyGpuCapabilitiesChanged()
         {
-            OnPropertyChanged(nameof(GpuCapabilities));
             OnPropertyChanged(nameof(IsGpuModeLockedOnBattery));
+            OnPropertyChanged(nameof(GpuCapabilities));
             OnPropertyChanged(nameof(IsGpuDetectionPending));
             OnPropertyChanged(nameof(IsDdsHardwareSupported));
             OnPropertyChanged(nameof(IsBiosMuxHardwareSupported));
@@ -556,7 +581,7 @@ namespace PreySense.Frontend.ViewModels
             };
             if (!targetCap.IsEnabled)
             {
-                SetGpuStatus(targetCap.Reason ?? $"{GetLocalizedGpuModeName(muxVal)} is unavailable.", autoClear: true);
+                DiagnosticMessage = targetCap.Reason ?? $"{GetGpuModeName(muxVal)} is unavailable.";
                 return;
             }
 
@@ -576,11 +601,11 @@ namespace PreySense.Frontend.ViewModels
         {
             if (System.Threading.Interlocked.CompareExchange(ref _gpuSwitchInProgress, 1, 0) != 0)
             {
-                SetGpuStatus(LocalizeOrFallback("GpuMode_SwitchInProgress", "GPU mode switch is already in progress..."));
+                DiagnosticMessage = "GPU mode switch already in progress.";
                 return;
             }
             int revision = System.Threading.Interlocked.Increment(ref _gpuDisplayRevision);
-            SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_Switching", "Switching GPU mode to {0}..."), GetLocalizedGpuModeName(muxVal)));
+            DiagnosticMessage = $"Switching GPU mode to {GetGpuModeName(muxVal)}...";
             IsBusy = true;
             NotifyGpuCapabilitiesChanged();
             bool refreshTelemetryAfterSwitch = false;
@@ -589,7 +614,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 (refreshTelemetryAfterSwitch, scheduleReconciliation) = await ApplyGpuMuxModeLockedAsync(muxVal, persistPreference);
             }
-            catch (Exception ex) { SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_SwitchFailed", "Could not switch GPU mode: {0}"), ex.Message)); }
+            catch (Exception ex) { DiagnosticMessage = $"GPU mode error: {ex.Message}"; }
             finally
             {
                 IsBusy = false;
@@ -634,7 +659,7 @@ namespace PreySense.Frontend.ViewModels
                 if (muxVal == (int)DdsDisplayMode.Automatic)
                     await RestoreBiosAutomaticAsync();
                 else
-                    SetGpuStatus(LocalizeOrFallback("GpuMode_LeaveBiosDgpuFirst", "Select Auto and restart to leave firmware dGPU Only mode."));
+                    DiagnosticMessage = "Select Auto and restart to leave firmware dGPU Only mode.";
                 return (false, false);
             }
             if (!HasKnownDdsSelection(current))
@@ -644,21 +669,21 @@ namespace PreySense.Frontend.ViewModels
                 {
                     ApplyDdsStatus(current);
                     if (persistPreference) SaveGpuModePreference(muxVal);
-                    SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_AlreadySet", "GPU mode is already set to {0}."), GetLocalizedGpuModeName(muxVal)), autoClear: true);
+                    DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
                     return (false, false);
                 }
                 ApplyDdsStatus(current);
                 if (restoringNvidia)
                 {
-                    SetGpuStatus(current is { IsSupported: true, KmdResponse: not 0 }
-                        ? string.Format(LocalizeOrFallback("GpuMode_AdvancedOptimusUnavailable", "NVIDIA Advanced Optimus is temporarily unavailable (driver status {0})."), current.KmdResponse)
-                        : "NVIDIA GPU was re-enabled, but Advanced Optimus is still initializing. Retrying...");
+                    DiagnosticMessage = current is { IsSupported: true, KmdResponse: not 0 }
+                        ? $"NVIDIA Advanced Optimus is temporarily unavailable (driver status {current.KmdResponse}). Waiting for driver readiness..."
+                        : "NVIDIA GPU was re-enabled, but Advanced Optimus is still initializing. Retrying...";
                     return (false, true);
                 }
                 if (current is { IsSupported: true, KmdResponse: not 0 })
-                    SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_AdvancedOptimusUnavailable", "NVIDIA Advanced Optimus is temporarily unavailable (driver status {0})."), current.KmdResponse));
+                    DiagnosticMessage = $"NVIDIA Advanced Optimus is temporarily unavailable (driver status {current.KmdResponse}).";
                 else
-                    SetGpuStatus(LocalizeOrFallback("GpuMode_AdvancedOptimusNotAvailable", "NVIDIA Advanced Optimus is not available."));
+                    DiagnosticMessage = "NVIDIA Advanced Optimus is not available.";
                 return (false, false);
             }
             var targetDdsMode = (DdsDisplayMode)muxVal;
@@ -676,7 +701,7 @@ namespace PreySense.Frontend.ViewModels
                     refresh = true;
                 }
                 if (persistPreference) SaveGpuModePreference(muxVal);
-                SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_AlreadySet", "GPU mode is already set to {0}."), GetLocalizedGpuModeName(muxVal)), autoClear: true);
+                DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
                 return (refresh, false);
             }
             if (System.Windows.Application.Current is App app &&
@@ -693,15 +718,15 @@ namespace PreySense.Frontend.ViewModels
             if (!ok)
             {
                 if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
-                SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_SwitchFailed", "Could not switch GPU mode: {0}"), msg));
+                DiagnosticMessage = $"Could not switch GPU mode: {msg}";
                 return (restoringNvidia, false);
             }
             if (confirmed?.Matches(targetDdsMode) != true)
             {
                 if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
-                SetGpuStatus(blocked
-                    ? LocalizeOrFallback("GpuMode_BlockedByApp", "GPU switch was blocked by an active app. Close apps using the NVIDIA GPU and try again.")
-                    : LocalizeOrFallback("GpuMode_NotConfirmed", "GPU mode change was not confirmed by the driver."));
+                DiagnosticMessage = blocked
+                    ? "GPU switch blocked by an app. Close it and try again."
+                    : "GPU mode change was not confirmed.";
                 return (restoringNvidia, false);
             }
             // Adapter handles acquired before re-enable may still be invalid.
@@ -711,7 +736,7 @@ namespace PreySense.Frontend.ViewModels
                 await Task.Run(() => _hw.TryRefreshGpuAdapter());
             if (persistPreference)
                 SaveGpuModePreference(muxVal);
-            SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_SetSuccess", "GPU mode set to {0}."), GetLocalizedGpuModeName(muxVal)), autoClear: true);
+            DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
             bool autoRefresh = IsAutoRefreshRateEnabled;
             bool onAc = IsAcConnected;
             var postSwitchDisplay = await Task.Run(() => ReadPostSwitchDisplaySnapshot(applyAutoOrPrevious: true, previousRate, autoRefresh, onAc));
@@ -906,9 +931,9 @@ namespace PreySense.Frontend.ViewModels
 
             await SetBiosGpuModeAsync(
                 PreySense.Helpers.AcerWmi.GpuMux.Discrete,
-                LocalizeOrFallback("GpuMode_DgpuOnly_ConfirmMessage", "Would you like to switch to dGPU Only mode and restart now?"),
-                LocalizationService.WindowTitle("Hardware_Display_MUX"),
-                LocalizationService.WindowSubtitle("Hardware_Display_MUX"));
+                "Would you like to switch to dGPU Only mode and restart now?",
+                "PreySense • Hardware Discrete GPU",
+                " • Hardware Display MUX");
         }
 
         private async Task ApplyIgpuOnlyAsync()
@@ -1004,12 +1029,12 @@ namespace PreySense.Frontend.ViewModels
                     return;
                 }
                 ApplyGpuDisplayState(false, null, true);
-                SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_SetSuccess", "GPU mode set to {0}."), LocalizationService.Get("iGPU_Only")), autoClear: true);
+                DiagnosticMessage = "GPU mode set to iGPU Only.";
                 var display = await Task.Run(() => ReadPostSwitchDisplaySnapshot());
                 if (!_disposed)
                     ApplyPostSwitchDisplaySnapshot(display);
             }
-            catch (Exception ex) { SetGpuStatus(string.Format(LocalizeOrFallback("GpuMode_SwitchFailed", "Could not switch GPU mode: {0}"), ex.Message)); }
+            catch (Exception ex) { DiagnosticMessage = $"GPU mode error: {ex.Message}"; }
             finally
             {
                 if (_hw is ProductionHardwareService)
@@ -1069,10 +1094,8 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private Task RestoreBiosAutomaticAsync() => SetBiosGpuModeAsync(
-            AcerWmi.GpuMux.Automatic,
-            LocalizeOrFallback("GpuMode_Auto_ConfirmMessage", "Would you like to switch to Auto and restart now?"),
-            LocalizationService.WindowTitle("Auto"),
-            LocalizationService.WindowSubtitle("Auto"));
+            AcerWmi.GpuMux.Automatic, "Would you like to switch to Auto and restart now?",
+            "PreySense • Auto", " • Auto");
 
         private async Task SetBiosGpuModeAsync(int muxMode, string message, string title, string subtitle)
         {
@@ -1096,12 +1119,12 @@ namespace PreySense.Frontend.ViewModels
                 {
                     IsBiosDiscreteGpuActive = muxMode == PreySense.Helpers.AcerWmi.GpuMux.Discrete;
                     NotifyGpuSelectionsChanged();
-                    SetGpuStatus(LocalizeOrFallback("GpuMode_Restarting", "Restarting to apply the GPU mode..."));
+                    DiagnosticMessage = "Restarting to apply the GPU mode...";
                     RestartToApplyGpuMode();
                 }
                 else
                 {
-                    SetGpuStatus(LocalizeOrFallback("GpuMode_SetFailed", "Could not set the GPU mode."));
+                    DiagnosticMessage = "Could not set the GPU mode.";
                 }
             }
             catch (Exception ex)

@@ -67,10 +67,17 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     private readonly bool? _isCoverLogo;
     private readonly bool? _isModeKey;
 
+    public bool IsBaseLogo =>
+        (Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
+         || Name.Contains("logo", StringComparison.OrdinalIgnoreCase))
+        && (Name.Contains("base", StringComparison.OrdinalIgnoreCase)
+            || Name.Contains("palmrest", StringComparison.OrdinalIgnoreCase));
+
     public bool IsCoverLogo
     {
-        get => _isCoverLogo ?? (Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
-            || Name.Contains("logo", StringComparison.OrdinalIgnoreCase));
+        get => _isCoverLogo ?? ((Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
+            || Name.Contains("logo", StringComparison.OrdinalIgnoreCase))
+            && !IsBaseLogo);
         init => _isCoverLogo = value;
     }
 
@@ -83,14 +90,14 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     public LightingEditorKind EditorKind
     {
         get => _editorKind ?? (IsModeKey ? LightingEditorKind.ModeKey
-            : IsCoverLogo ? LightingEditorKind.CoverLogo
+            : (IsCoverLogo || IsBaseLogo) ? LightingEditorKind.CoverLogo
             : HasNamedKeys ? LightingEditorKind.PerKeyKeyboard
             : Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase) && Leds.Count is 3 or 4 ? LightingEditorKind.FourZoneKeyboard
             : IsLightBar ? LightingEditorKind.LightBar
             : LightingEditorKind.Generic);
         init => _editorKind = value;
     }
-    /// <summary>Choose one editor for each physical laptop target while retaining transport IDs.</summary>
+    /// <summary>Choose one editor for each physical laptop target in deterministic role order while retaining transport IDs.</summary>
     public static IReadOnlyList<LightingDeviceInfo> UniqueTargets(IEnumerable<LightingDeviceInfo> devices) => devices
         .GroupBy(PhysicalTarget, StringComparer.OrdinalIgnoreCase)
         .Select(group => group.OrderByDescending(device => device.HasNamedKeys)
@@ -100,7 +107,20 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
                 : device.Id.StartsWith("acer-hid-", StringComparison.Ordinal) ? 1
                 : device.Id.StartsWith("acer-ec-", StringComparison.Ordinal) ? 2 : 3)
             .ThenByDescending(device => device.Id.EndsWith("-65", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(device => device.Modes.Count).ThenBy(device => device.Id, StringComparer.Ordinal).First()).ToArray();
+            .ThenByDescending(device => device.Modes.Count).ThenBy(device => device.Id, StringComparer.Ordinal).First())
+        .OrderBy(TargetDisplayOrder)
+        .ThenBy(device => device.Id, StringComparer.Ordinal)
+        .ToArray();
+
+    private static int TargetDisplayOrder(LightingDeviceInfo device)
+    {
+        if (device.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (device.IsCoverLogo) return 1;
+        if (device.IsBaseLogo) return 2;
+        if (device.IsLightBar) return 3;
+        if (device.IsModeKey) return 4;
+        return 5;
+    }
 
     private static readonly string[] LightBarSides = ["front", "left", "right", "rear"];
     private static readonly string[] DynamicBarSides = ["Front", "Left", "Right"];
@@ -122,14 +142,47 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     }
     public bool HasNamedKeys => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
         && Leds.Count(led => led.Name.Length == 1 && char.IsLetter(led.Name[0])) >= 20;
+
+    /// <summary>True when the physical keyboard includes a dedicated numpad block.</summary>
+    public bool HasNumpad => !HasNamedKeys || Leds.Any(static led => IsNumpadKeyName(led.Name));
+
+    private static readonly string[] TenkeylessModelPrefixes =
+        ["PT314", "PT14", "PH14", "PHN14", "ANV14", "SFX14", "CN314"];
+
+    public static bool IsNumpadKeyName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        string compact = name.Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+        return compact is "NUMLOCK" or "NUMLK" or "NUMENT" or "NUMENTER"
+            || compact.StartsWith("NUM/", StringComparison.Ordinal)
+            || compact.StartsWith("NUM*", StringComparison.Ordinal)
+            || compact.StartsWith("NUM-", StringComparison.Ordinal)
+            || compact.StartsWith("NUM+", StringComparison.Ordinal)
+            || compact.StartsWith("NUM.", StringComparison.Ordinal)
+            || compact.StartsWith("NUMBERPAD", StringComparison.Ordinal)
+            || (compact.StartsWith("NUM", StringComparison.Ordinal) && compact.Length == 4 && char.IsDigit(compact[3]));
+    }
+
+    public static bool IsTenkeylessModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model)) return false;
+        foreach (string prefix in TenkeylessModelPrefixes)
+        {
+            int idx = model.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0 && (idx + prefix.Length == model.Length || !char.IsAsciiLetterOrDigit(model[idx + prefix.Length])))
+                return true;
+        }
+        return false;
+    }
     public bool IsLightBar => ContainsIgnoreCaseAndSeparators(Kind, "lightbar")
         || ContainsIgnoreCaseAndSeparators(Name, "lightbar")
         || ContainsIgnoreCaseAndSeparators(Name, "dynamicbar");
     /// <summary>Stable localization resource key for UI (not a hardware identifier).</summary>
     public string DisplayName => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
-        ? HasNamedKeys ? "Per_Key_Keyboard" : "Zone_Keyboard"
-        : IsCoverLogo ? "Cover_Logo"
+        ? "Keyboard"
         : IsLightBar ? DynamicBarName()
+        : IsBaseLogo ? "Base_Logo"
+        : IsCoverLogo ? "Cover_Logo"
         : Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase)
             && (Name.Contains("Mode Key", StringComparison.OrdinalIgnoreCase) || Name.Contains("Turbo Key", StringComparison.OrdinalIgnoreCase))
                 ? "Turbo_Key" : Name;

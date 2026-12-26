@@ -84,6 +84,8 @@ public static class Effects
         new CometEffect(), new BurstEffect(), new SplashEffect(), new CrosshairEffect(),
         new HeatmapEffect(), new ConfettiEffect(), new SparkleEffect(),
         .. Collections,
+        new DazzlingEffect(), new BlueMatrixEffect(),
+        new ScreenMirrorEffect(), new CollisionEffect(), new MarqueeEffect(), new HourglassEffect(),
         // Run by the keyboard itself; previewed with the closest software effect
         new KeyboardEffect(BuiltInEffect.Static, "static"), new KeyboardEffect(BuiltInEffect.Breathing, "breathing"),
         new KeyboardEffect(BuiltInEffect.Wave, "rainbow"), new KeyboardEffect(BuiltInEffect.Snake, "snake"),
@@ -123,6 +125,7 @@ public static class Effects
         new NorthernLightsEffect(), new ForestLightEffect(), new StarryNightEffect(), new ZoneCandlelightEffect(),
         // Music
         new MusicZonesEffect(), new BeatColourEffect(), new LevelMeterEffect(), new MusicFlowEffect(),
+        new ZoneScreenMirrorEffect(), new ThundercloudEffect(), new ZoneCollisionEffect(),
         // Typing
         new ZoneFlashEffect(), new TypingRippleEffect(), new ZoneHeatEffect(), new TypingSpeedEffect(), new TypingRainbowEffect(),
     ];
@@ -130,11 +133,18 @@ public static class Effects
     /// <summary>Alias for <see cref="Nitro"/> for N-zone (3-zone / 4-zone) keyboards.</summary>
     public static IReadOnlyList<IEffect> ZoneEffects => Nitro;
 
-    /// <summary>The effects that keyboard can show.</summary>
-    public static IReadOnlyList<IEffect> For(LaptopLayout layout) => layout.HasZones() ? Nitro : All;
+    static readonly IReadOnlyList<IEffect> ThreeZones = Nitro.Where(effect => effect is not ZoneCollisionEffect).ToArray();
 
-    /// <summary>The effects for a zone count (3 or 4 zones use <see cref="ZoneEffects"/>; per-key uses <see cref="All"/>).</summary>
-    public static IReadOnlyList<IEffect> ForZoneCount(int zoneCount) => zoneCount is >= 1 and <= 8 ? Nitro : All;
+    /// <summary>The effects that keyboard can show.</summary>
+    public static IReadOnlyList<IEffect> For(LaptopLayout layout) => ForZoneCount(layout.ZoneCount());
+
+    /// <summary>Only offer paired motion where each half has at least two independently lit positions.</summary>
+    public static IReadOnlyList<IEffect> ForZoneCount(int zoneCount) => zoneCount switch
+    {
+        >= 1 and <= 3 => ThreeZones,
+        >= 4 and <= 8 => Nitro,
+        _ => All
+    };
 
     /// <summary>The effect a list starts on when a profile names one it doesn't have.</summary>
     public static IEffect DefaultFor(LaptopLayout layout) => layout.HasZones() ? Nitro[3] : All[0];
@@ -271,7 +281,7 @@ public sealed class SpectrumEffect : IEffect
                 if (cell >= Frame.CellCount) break;
                 double lit = Math.Clamp(height - row, 0, 1);   // the top segment fades in
                 if (lit <= 0) continue;
-                var color = Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, row / (double)(KeyMap.Rows - 1));
+                var color = ctx.Palette(row / (double)(KeyMap.Rows - 1));
                 frame[cell] = color.Scale(lit);
             }
         }
@@ -374,7 +384,7 @@ public sealed class BassPulseEffect : IEffect
     {
         ctx.Audio?.CopyBands(bands);   // Bass comes from the latest analysis, so ask for one
         double bass = ctx.Audio?.Bass ?? 0;
-        var color = Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, bass);
+        var color = ctx.Palette(bass);
         frame.Fill(color.Scale(0.12 + 0.88 * bass));
     }
 }

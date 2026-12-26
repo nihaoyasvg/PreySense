@@ -245,7 +245,7 @@ namespace PreySense.Frontend.Views
 
         private async void ComboModeSelect_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
-            if (ComboModeSelect == null || _isUpdatingUi || !IsLoaded || ComboModeSelect.SelectedItem is not System.Windows.Controls.ComboBoxItem item || item.Tag is not int canonicalIndex) return;
+            if (Services.LocalizationService.IsRefreshingUi || ComboModeSelect == null || _isUpdatingUi || !IsLoaded || ComboModeSelect.SelectedItem is not System.Windows.Controls.ComboBoxItem item || item.Tag is not int canonicalIndex) return;
             _selectedModeIndex = canonicalIndex;
             LoadModeData();
             if (DataContext is MainViewModel vm)
@@ -856,6 +856,7 @@ namespace PreySense.Frontend.Views
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
             RefreshCpuThermalLimitText();
+            if (LabelTau != null) LabelTau.Text = FormatTau(ReadTauSeconds());
             PopulateWindowsPowerModeChoices();
             if (DataContext is MainViewModel vm)
             {

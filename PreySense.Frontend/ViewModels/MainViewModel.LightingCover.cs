@@ -12,7 +12,9 @@ public partial class MainViewModel
         !string.IsNullOrEmpty(effectTag) && (effectTag.StartsWith("DYN:", StringComparison.Ordinal) || effectTag.StartsWith("RS:", StringComparison.Ordinal));
 
     internal static bool IsDynamicNeonSyncEffect(string effectTag) =>
-        IsSoftwareEffectTag(effectTag)
+        (IsSoftwareEffectTag(effectTag)
+            && !string.Equals(effectTag, "RS:static", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(effectTag, "RS:custom", StringComparison.OrdinalIgnoreCase))
         || (effectTag.StartsWith("HW:", StringComparison.Ordinal)
             && int.TryParse(effectTag.AsSpan(3), out int effect) && effect >= 2);
 
@@ -129,6 +131,8 @@ public partial class MainViewModel
         try
         {
             var cover = (initialConfig ?? ConfigurationService.Instance.GetCurrent()).Lighting.Cover;
+            if (cover.Mode is > 0 and <= 4)
+                _lastActiveCoverLightingMode = cover.Mode;
             bool isOff = !cover.SyncWithKeyboard && (cover.Mode == 0 || (!cover.Enabled && cover.Mode != 4));
             CoverLightingMode = isOff ? 0 : Math.Clamp(cover.Mode, 0, 4);
             CoverHexColor = NormalizeHex(cover.ColorHex);
@@ -136,14 +140,7 @@ public partial class MainViewModel
             IsCoverLightingEnabled = !isOff && (CoverLightingMode == 4 || CoverBrightness > 0);
             CoverSpeed = SnapBrightness(cover.Speed);
             IsCoverSyncWithKeyboard = cover.SyncWithKeyboard;
-            CoverModeName = CoverLightingMode switch
-            {
-                0 => "Off",
-                4 => "Mode",
-                2 => "Breathing",
-                3 => "Neon Wave",
-                _ => "Static"
-            };
+            CoverModeName = ResolveCoverModeName(CoverLightingMode);
         }
         catch (Exception ex)
         {

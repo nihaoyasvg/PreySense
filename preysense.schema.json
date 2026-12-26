@@ -217,12 +217,6 @@
           "description": "Acer 80% battery charge care limit toggle. Default true (80%).",
           "title": "Charge Limit Enabled"
         },
-        "DisableGpuModeOnBattery": {
-          "type": "boolean",
-          "default": false,
-          "description": "Disable GPU mode switching tiles on the dashboard while running on battery. Default false.",
-          "title": "Disable GPU Mode on Battery"
-        },
         "LastCalibratedUtc": {
           "type": ["string", "null"],
           "format": "date-time"
@@ -337,6 +331,11 @@
           "type": "integer",
           "default": 0
         },
+        "AdapterPowerLimitConfirmedWatts": {
+          "type": ["integer", "null"],
+          "enum": [180, 230, 330, null],
+          "description": "Highest above-factory ACTP wattage explicitly confirmed by the user."
+        },
         "ProcessorPolicySnapshot": {
           "type": ["object", "null"],
           "description": "Persisted ownership snapshot of Windows processor policy values modified by PreySense.",
@@ -381,7 +380,13 @@
         },
         "InterpolationMode": { "type": ["integer", "null"], "enum": [0, 1, null] },
         "HysteresisCelsius": { "type": "integer", "minimum": 0 },
-        "DecreaseDelaySeconds": { "type": "integer", "minimum": 0 },
+        "DecreaseDelaySeconds": { "type": "integer", "minimum": 0, "description": "Deprecated for Software Custom; nonzero saved values migrate to 0." },
+        "SoftwareResponseMode": {
+          "type": "integer",
+          "enum": [0, 1, 2],
+          "default": 1,
+          "description": "Global Software Custom EMA response preset: 0 = Fast, 1 = Balanced, 2 = Smooth."
+        },
         "FirmwareLinkedTargets": { "type": "boolean" },
         "CoolBoostEnabled": {
           "type": ["boolean", "null"],
@@ -892,6 +897,7 @@
       "properties": {
         "CpuTempC": { "type": "integer", "minimum": 0, "maximum": 126 },
         "GpuTempC": { "type": "integer", "minimum": 0, "maximum": 126 },
+        "GpuCoolingPercent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
         "CoolingPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0 }
       }
     },

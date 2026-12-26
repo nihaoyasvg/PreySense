@@ -122,38 +122,47 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task<bool> ReconcileBatteryCalibrationBeforeRestoreAsync(bool refreshSleepGuard)
         {
-            (PreySense.Battery.BatteryHealthControlReading reading, bool canApplyChargeLimit) result;
-
-            // Resume can briefly leave WMI unavailable while the embedded controller wakes.
-            // Release the operation gate between read attempts so calibration controls remain usable.
-            int attempt = 0;
-            do
+            try
             {
+                (PreySense.Battery.BatteryHealthControlReading reading, bool canApplyChargeLimit) result;
+
+                // Resume can briefly leave WMI unavailable while the embedded controller wakes.
+                // Release the operation gate between read attempts so calibration controls remain usable.
+                int attempt = 0;
+                do
+                {
+                    if (_disposed)
+                        return false;
+
+                    bool refresh = refreshSleepGuard && attempt == 0;
+                    result = await Task.Run(() => PreySense.Battery.BatteryCalibrationService.ReconcileLiveFirmwareState(
+                        _hw.ReadBatteryHealthControlStatus, refresh));
+                    if (result.reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
+                        and not PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible)
+                        break;
+
+                    if (attempt < 2)
+                        await Task.Delay(250);
+                } while (++attempt < 3);
+
                 if (_disposed)
                     return false;
 
-                bool refresh = refreshSleepGuard && attempt == 0;
-                result = await Task.Run(() => PreySense.Battery.BatteryCalibrationService.ReconcileLiveFirmwareState(
-                    _hw.ReadBatteryHealthControlStatus, refresh));
-                if (result.reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
-                    and not PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible)
-                    break;
+                var (reading, canApplyChargeLimit) = result;
+                if (!canApplyChargeLimit)
+                {
+                    AppLogger.Log(
+                        $"Battery charge-limit restore deferred because firmware state is {reading.State}: {reading.Detail}");
+                }
 
-                if (attempt < 2)
-                    await Task.Delay(250);
-            } while (++attempt < 3);
-
-            if (_disposed)
-                return false;
-
-            var (reading, canApplyChargeLimit) = result;
-            if (!canApplyChargeLimit)
-            {
-                AppLogger.Log(
-                    $"Battery charge-limit restore deferred because firmware state is {reading.State}: {reading.Detail}");
+                return canApplyChargeLimit;
             }
-
-            return canApplyChargeLimit;
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                    AppLogger.Log($"Battery calibration reconciliation skipped: {ex.Message}");
+                return false;
+            }
         }
 
         private void ApplyPowerSourceTransition(PowerSourceKind source)
@@ -165,10 +174,10 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
 
-            if (!_lastAcState.HasValue || _lastAcState.Value != onAc)
+            if (_lastAcState.HasValue && _lastAcState.Value != onAc)
             {
                 NotifyModeSelectionsChanged();
-                NotifyGpuCapabilitiesChanged();
+                    NotifyGpuCapabilitiesChanged();
                 ApplyAutoRefreshForPower(onAc);
                 InvalidateSoftwareCpuThermalLimitCache();
             }
@@ -186,7 +195,6 @@ namespace PreySense.Frontend.ViewModels
             _lightingWorker = new(ApplyLightingRequest,
                 MergeLightingRequests);
             _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
-            AttachSessionLifecycleHooks();
 
             _dispatcher = Dispatcher.CurrentDispatcher;
             LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
@@ -272,7 +280,7 @@ namespace PreySense.Frontend.ViewModels
 
             var tuningStartupTask = InitializeTuningAndSessionAsync();
             _ = ApplyStartupCpuProcessorPolicyAfterSessionAsync(tuningStartupTask);
-            InitializeGameMode();
+            InitializeGameMode(initialConfig?.Games);
             if (_hw is MockHardwareService)
             {
                 _ = InitializeLcdOverdriveAsync();
@@ -298,21 +306,7 @@ namespace PreySense.Frontend.ViewModels
             int expectedSnapshotGen = System.Threading.Volatile.Read(ref _expectedDisplaySnapshotGeneration);
             int displayGeneration = System.Threading.Volatile.Read(ref _displayReadGeneration);
             var gpuTask = InitializeGpuCapabilitiesAsync();
-            var refreshTask = Task.Run(() =>
-            {
-                System.Collections.Generic.List<int>? rates = null;
-                int refreshRate = 0;
-                try
-                {
-                    rates = _hw.GetSupportedRefreshRates();
-                    refreshRate = _hw.GetDisplayRefreshRate();
-                }
-                catch { }
-                string? panelGpu = _hw is PreySense.Frontend.Services.ProductionHardwareService
-                    ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
-                    : null;
-                return (rates, refreshRate, targets: ReadDashboardDisplayTargets(), panelGpu);
-            });
+            var refreshTask = Task.Run(() => ReadDashboardDisplaySnapshot(retry: false));
             var refresh = await refreshTask.ConfigureAwait(false);
             if (!_disposed && !_dispatcher.HasShutdownStarted)
             {
@@ -323,7 +317,7 @@ namespace PreySense.Frontend.ViewModels
                         _displayTargets = refresh.targets;
                         _authoritativePanelGpu = refresh.panelGpu;
                         System.Threading.Volatile.Write(ref _committedDisplaySnapshotGeneration, expectedSnapshotGen);
-                        ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
+                        ApplyRefreshRateOptions(refresh.supportedRates, refresh.currentRate);
                     }
                 });
             }
@@ -334,6 +328,12 @@ namespace PreySense.Frontend.ViewModels
         {
             await RefreshGpuCapabilitiesAsync().ConfigureAwait(false);
             if (_disposed || _dispatcher.HasShutdownStarted) return;
+
+            if (ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
+                !(_isBiosMuxSupported == false && IsDdsUnsupported(_lastDdsStatus)))
+            {
+                _ = RecoverBootGpuDiscoveryAsync();
+            }
 
             // Qualify PCF Bank 5 after DDS discovery, independently of opening Tuning or Games.
             // Subsequent qualified SET/CLEAR operations can run while NVIDIA is asleep.
@@ -373,7 +373,21 @@ namespace PreySense.Frontend.ViewModels
 
         private void OnPowerModeChanged(object? sender, byte mode)
         {
-            (_dispatcher ?? App.Current?.Dispatcher)?.InvokeAsync(async () => await ReconcilePowerModeChangeAsync(mode));
+            var dispatcher = _dispatcher ?? App.Current?.Dispatcher;
+            if (dispatcher is null) return;
+            _ = ReconcilePowerModeOnDispatcherAsync(dispatcher, mode);
+        }
+
+        private async Task ReconcilePowerModeOnDispatcherAsync(System.Windows.Threading.Dispatcher dispatcher, byte mode)
+        {
+            try
+            {
+                await await dispatcher.InvokeAsync(() => ReconcilePowerModeChangeAsync(mode));
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Power mode reconciliation failed: {ex.Message}");
+            }
         }
 
         private bool ShouldIgnorePowerModeChange(byte mode) =>
@@ -409,25 +423,37 @@ namespace PreySense.Frontend.ViewModels
 
         public void HandleModeKeyPressed()
         {
-            _dispatcher.InvokeAsync(async () =>
+            _ = HandleModeKeyPressedAsync();
+        }
+
+        private async Task HandleModeKeyPressedAsync()
+        {
+            try
             {
-                // An exclusive game session owns the mode; ignore the key before changing toggle history.
-                if (_disposed || _exclusiveGameSession?.IsActive == true) return;
-                if ((DateTime.UtcNow - _lastPhysicalModeKeyUtc).TotalMilliseconds < 80)
-                    return;
-                _lastPhysicalModeKeyUtc = DateTime.UtcNow;
-                byte current = PeekPendingOrActiveMode();
-                var behavior = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.ModeKeyBehavior;
-                if (behavior != _lastModeKeyBehavior)
+                await await _dispatcher.InvokeAsync(async () =>
                 {
-                    _lastModeKeyBehavior = behavior;
-                    _modeBeforeModeKey = null;
-                }
-                byte next = ProfileManager.ResolveModeKeyTarget(current, GetAvailablePowerModes(), behavior, ref _modeBeforeModeKey);
-                if (next == current) return;
-                AppLogger.Log($"TurboKey: mode 0x{next:X2} (was 0x{current:X2}); applying.");
-                await SetModeAsync(next);
-            });
+                    // An exclusive game session owns the mode; ignore the key before changing toggle history.
+                    if (_disposed || _exclusiveGameSession?.IsActive == true) return;
+                    if ((DateTime.UtcNow - _lastPhysicalModeKeyUtc).TotalMilliseconds < 80)
+                        return;
+                    _lastPhysicalModeKeyUtc = DateTime.UtcNow;
+                    byte current = PeekPendingOrActiveMode();
+                    var behavior = Core.Configuration.ConfigurationService.Instance.GetGeneralSettings().ModeKeyBehavior;
+                    if (behavior != _lastModeKeyBehavior)
+                    {
+                        _lastModeKeyBehavior = behavior;
+                        _modeBeforeModeKey = null;
+                    }
+                    byte next = ProfileManager.ResolveModeKeyTarget(current, GetAvailablePowerModes(), behavior, ref _modeBeforeModeKey);
+                    if (next == current) return;
+                    AppLogger.Log($"TurboKey: mode 0x{next:X2} (was 0x{current:X2}); applying.");
+                    await SetModeAsync(next);
+                });
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Mode key press handling failed: {ex.Message}");
+            }
         }
 
         public void Dispose()
@@ -457,7 +483,6 @@ namespace PreySense.Frontend.ViewModels
             InvalidateAdapterPowerLimitProbe();
             RestoreFansOnShutdown();
             PreySense.Core.Hardware.CpuDriverRuntime.Dispose();
-            DetachSessionLifecycleHooks();
             _hw.PowerModeChanged -= OnPowerModeChanged;
             if (_lightingCapabilitiesHooked)
             {
@@ -465,7 +490,7 @@ namespace PreySense.Frontend.ViewModels
                 _lightingCapabilitiesHooked = false;
             }
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-            DisposeDisplaySettingsWatcher();
+            CancelPendingDisplayRefresh();
             _turboKeyWatcher.TurboKeyPressed -= OnTurboKeyPressed;
             _turboKeyWatcher.PowerSourceReceived -= OnAcerPowerSourceReceived;
             _turboKeyWatcher.BatteryCalibrationEventReceived -= OnBatteryCalibrationEventReceived;

@@ -16,6 +16,8 @@ namespace PreySense.Frontend
     public partial class MainWindow : Window
     {
         private Services.KeyboardHook? _keyboardHook;
+        private Services.BuiltInKeyboardWatcher? _builtInKeyboardWatcher;
+        private SessionPowerWatcher? _sessionPowerWatcher;
         private GlobalHotkeyRegistration? _globalHotkeys;
 
         internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
@@ -32,7 +34,7 @@ namespace PreySense.Frontend
         internal void EndHotkeyCapture() => _keyboardHook?.EndShortcutCapture();
 
         internal void RefreshPredatorHotkeys() =>
-            _keyboardHook?.UpdatePredatorKeys(ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys);
+            _keyboardHook?.UpdatePredatorKeys(ConfigurationService.Instance.GetGeneralSettings().Hotkeys.PredatorKeys);
 
         private void OnHotkeyConfigurationChanged(object? sender, ConfigurationChangeEventArgs e)
         {
@@ -128,7 +130,12 @@ namespace PreySense.Frontend
             {
                 _visibilitySession.RecordForeground(true);
                 if (DataContext is MainViewModel vm)
-                    vm.RefreshGpuPolicyOnDashboardActivation();
+                {
+                    if (vm.ActiveGpuMuxMode < 0 && !vm.IsBiosDiscreteGpuActive && !vm.IsGpuIgpuOnlyActive)
+                        vm.RetryGpuDiscoveryIfUnknown();
+                    else
+                        vm.RefreshGpuPolicyOnDashboardActivation();
+                }
             };
             IsVisibleChanged += (_, _) =>
             {
@@ -155,6 +162,26 @@ namespace PreySense.Frontend
             _hwndSource?.AddHook(_trayIconManager.WndProc);
             try { _hidArrivalWatcher = new Services.HidDeviceArrivalWatcher(hWnd); } catch { }
 
+            // Register the global scan-code hook before hardware discovery can lazily start
+            // UnifiedLightingEngine, so reactive effects share KeyboardHook rather than spawning a duplicate hook.
+            try
+            {
+                _keyboardHook = new Services.KeyboardHook(
+                    onPredatorSensePressed: ToggleAppVisibility,
+                    onPredatorChord: action => RunOnUi(() => InvokeHotkey(action)),
+                    predatorKeys: ConfigurationService.Instance.GetGeneralSettings().Hotkeys.PredatorKeys,
+                    onModeKeyPressed: () =>
+                    {
+                        RunOnUi(() =>
+                        {
+                            if (DataContext is MainViewModel mvm)
+                                mvm.HandleModeKeyPressed();
+                        });
+                    },
+                    onBrightnessDelta: delta => RunOnUi(() => (DataContext as MainViewModel)?.HandleFnBrightness(delta, "Keyboard")));
+            }
+            catch { }
+
             IHardwareService hw;
             try
             {
@@ -180,24 +207,24 @@ namespace PreySense.Frontend
             OnUpdateStateChanged(null, EventArgs.Empty);
 
             if (_hwndSource is not null)
+            {
                 _globalHotkeys = new GlobalHotkeyRegistration(_hwndSource, InvokeHotkey);
+                _sessionPowerWatcher = new SessionPowerWatcher(_hwndSource, state =>
+                {
+                    if (vm.OnSessionDisplayChanged(state))
+                        _builtInKeyboardWatcher?.RecoverAfterWake();
+                }, power =>
+                {
+                    if (vm.OnSessionPowerChanged(power))
+                        _builtInKeyboardWatcher?.RecoverAfterWake();
+                });
+            }
 
-            // Setup Predator Sense Key & Combos
+            // Setup built-in keyboard wake isolation & HID hotkeys after hardware provider selection.
             try
             {
-                _keyboardHook = new Services.KeyboardHook(
-                    onPredatorSensePressed: ToggleAppVisibility,
-                    onPredatorChord: action => RunOnUi(() => InvokeHotkey(action)),
-                    predatorKeys: ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys,
-                    onModeKeyPressed: () =>
-                    {
-                        RunOnUi(() =>
-                        {
-                            if (DataContext is MainViewModel mvm)
-                                mvm.HandleModeKeyPressed();
-                        });
-                    },
-                    onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"));
+                if (hw is not MockHardwareService)
+                    _builtInKeyboardWatcher = new Services.BuiltInKeyboardWatcher();
                 ConfigurationService.Instance.ConfigurationChanged += OnHotkeyConfigurationChanged;
                 HidModeKeyWatcher.DashboardKeyPressed += OnHidDashboardKeyPressed;
             }
@@ -228,6 +255,10 @@ namespace PreySense.Frontend
             _hidArrivalWatcher = null;
             _keyboardHook?.Dispose();
             _keyboardHook = null;
+            _builtInKeyboardWatcher?.Dispose();
+            _builtInKeyboardWatcher = null;
+            _sessionPowerWatcher?.Dispose();
+            _sessionPowerWatcher = null;
             _globalHotkeys?.Dispose();
             _globalHotkeys = null;
             if (_trayIconManager != null)

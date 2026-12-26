@@ -11,6 +11,8 @@ public sealed class EffectSettings
 {
     public Rgb Color { get; set; } = Rgb.PredatorTeal;
     public Rgb Color2 { get; set; } = new(255, 0, 128);
+    public Rgb Color3 { get; set; } = new(140, 0, 255);
+    public Rgb Color4 { get; set; } = new(0, 255, 60);
 
     /// <summary>Animation speed multiplier, 1 = normal.</summary>
     public double Speed { get; set; } = 1.0;
@@ -28,6 +30,8 @@ public sealed class EffectSettings
 public readonly record struct EffectContext(
     double Time, double RealTime, double DeltaTime, EffectSettings Settings, IAudioSpectrum? Audio, IReadOnlyList<int> Presses)
 {
+    internal ScreenGrid? Screen { get; init; }
+
     /// <summary>Colour 1, or with Auto colour a rainbow hue that flows across the keyboard (<paramref name="u"/> 0..1, left to right).</summary>
     public Rgb Primary(double u) => Settings.AutoColor ? Rgb.FromHsv(u * 300 + Time * 60) : Settings.Color;
 
@@ -37,19 +41,30 @@ public readonly record struct EffectContext(
     /// <summary>Colour 2, or with Auto colour the rainbow hue opposite <see cref="Primary"/>.</summary>
     public Rgb Secondary(double u) => Settings.AutoColor ? Rgb.FromHsv(u * 300 + Time * 60 + 180) : Settings.Color2;
 
-    /// <summary>Colour 1 at <paramref name="t"/> = 0 to colour 2 at 1 (Auto colour: two flowing rainbow hues).</summary>
-    public Rgb Blend(double t, double u) => Rgb.Lerp(Primary(u), Secondary(u), t);
+    /// <summary>Blend the four manual palette stops (Auto colour: two flowing rainbow hues).</summary>
+    public Rgb Blend(double t, double u) => Settings.AutoColor
+        ? Rgb.Lerp(Primary(u), Secondary(u), t)
+        : Palette(t);
+
+    /// <summary>Interpolates between four ordered colors, without allocating a palette per pixel.</summary>
+    public Rgb Palette(double t)
+    {
+        double position = Math.Clamp(t, 0.0, 1.0) * 3;
+        return position < 1 ? Rgb.Lerp(Settings.Color, Settings.Color2, position)
+            : position < 2 ? Rgb.Lerp(Settings.Color2, Settings.Color3, position - 1)
+            : Rgb.Lerp(Settings.Color3, Settings.Color4, position - 2);
+    }
 }
 
 public static class EffectCategory
 {
-    public const string Basic = "Basic", Animated = "Animated", Nature = "Nature", Music = "Music", Typing = "Typing";
+    public const string Basic = "Basic", Animated = "Animated", Nature = "Nature", Music = "Music", Screen = "Screen", Typing = "Typing";
     public const string Ambient = "Ambient", Patterns = "Patterns", Space = "Space", Retro = "Retro", SciFi = "Sci-fi";
     public const string Celebrations = "Celebrations", Handy = "Handy";
     public const string Keyboard = "Built into the keyboard";
 
     public static IReadOnlyList<string> Order { get; } =
-        [Basic, Animated, Ambient, Patterns, Nature, Space, Retro, SciFi, Celebrations, Handy, Music, Typing, Keyboard];
+        [Basic, Animated, Ambient, Patterns, Nature, Space, Retro, SciFi, Celebrations, Handy, Music, Screen, Typing, Keyboard];
 
     /// <summary>One line on what a category holds, for the effect gallery.</summary>
     public static string Describe(string category) => category switch
@@ -65,6 +80,7 @@ public static class EffectCategory
         Celebrations => "Festive lights for special days.",
         Handy => "Useful layouts: the time, gaming keys, a focus timer.",
         Music => "Follow what your computer is playing.",
+        Screen => "Mirror the colors of your primary display.",
         Typing => "React to the keys you press.",
         Keyboard => "Run by the keyboard itself, even when PreySense is closed.",
         _ => "",

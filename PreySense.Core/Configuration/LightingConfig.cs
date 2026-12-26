@@ -17,7 +17,7 @@ namespace PreySense.Core.Configuration
         public LightingConfig Clone() => new()
         {
             ModeBrightness = ModeBrightness,
-            PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors, StringComparer.OrdinalIgnoreCase) : null!,
+            PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors, PowerModeColors.Comparer) : null!,
             Keyboard = Keyboard?.Clone()!,
             Cover = Cover?.Clone()!,
             Devices = Devices?.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Clone()!)!
@@ -36,6 +36,11 @@ namespace PreySense.Core.Configuration
         /// <summary>Native effect direction selected from the device's advertised options.</summary>
         public int? Direction { get; set; }
         public string ColorHex { get; set; } = "#00AEC7";
+        public string SecondaryColorHex { get; set; } = "#FF0080";
+        public string ThirdColorHex { get; set; } = "#8C00FF";
+        public string FourthColorHex { get; set; } = "#00FF3C";
+        public bool AutoColor { get; set; }
+        public string? SoftwareEffectId { get; set; }
         public bool IndividualColors { get; set; }
         public bool SyncLeds { get; set; }
         public bool RandomColors { get; set; }
@@ -53,6 +58,7 @@ namespace PreySense.Core.Configuration
 
     public sealed class KeyboardLightingConfig
     {
+        public bool Enabled { get; set; } = true;
         public int? Direction { get; set; }
         public int Brightness { get; set; } = 100;
         public int Speed { get; set; } = 50;
@@ -69,8 +75,15 @@ namespace PreySense.Core.Configuration
         public string EffectTag { get; set; } = "MODE";
         public string PresetTheme { get; set; } = "Mode";
         public string SecondaryColorHex { get; set; } = "#FF0080";
+        public string ThirdColorHex { get; set; } = "#8C00FF";
+        public string FourthColorHex { get; set; } = "#00FF3C";
         public bool AutoColor { get; set; }
         public string? OverlayEffectId { get; set; }
+        public string OverlayColorHex { get; set; } = "#FF0080";
+        public string OverlaySecondaryColorHex { get; set; } = "#00AEC7";
+        public string OverlayThirdColorHex { get; set; } = "#8C00FF";
+        public string OverlayFourthColorHex { get; set; } = "#00FF3C";
+        public bool OverlayAutoColor { get; set; }
         public string? AnimationName { get; set; }
         public Dictionary<string, string>? PaintedKeys { get; set; }
 
@@ -80,7 +93,7 @@ namespace PreySense.Core.Configuration
             copy.ZoneBrightness = ZoneBrightness is not null ? (int[])ZoneBrightness.Clone() : null;
             copy.ZoneBaseColors = ZoneBaseColors is not null ? (string[])ZoneBaseColors.Clone() : null;
             copy.PaintedKeys = PaintedKeys is not null
-                ? new Dictionary<string, string>(PaintedKeys, StringComparer.OrdinalIgnoreCase)
+                ? new Dictionary<string, string>(PaintedKeys, PaintedKeys.Comparer)
                 : null;
             return copy;
         }

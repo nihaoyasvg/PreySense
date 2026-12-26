@@ -77,7 +77,9 @@ public sealed class TwoToneSweepEffect : ZoneEffect
         int count = zones.Length;
         double edge = (Math.Sin(ctx.Time * 0.9) + 1) / 2 * (count + 1) - 0.5;   // -0.5 .. count+0.5: all one colour at each end
         for (int z = 0; z < count; z++)
-            zones[z] = Rgb.Lerp(ctx.Settings.Color2, ctx.Primary(U(z, count)), Smooth(edge - z));
+            zones[z] = !ctx.Settings.AutoColor
+                ? ctx.Palette(1 - Smooth(edge - z))
+                : Rgb.Lerp(ctx.Settings.Color2, ctx.Primary(U(z, count)), Smooth(edge - z));
     }
 }
 
@@ -115,7 +117,7 @@ public sealed class FillEffect : ZoneEffect
         double step = ctx.Time * 1.6;
         int cycle = (int)Math.Floor(step / (2 * count));
         double phase = step - cycle * 2 * count;   // 0..2*count: filling for the first half, emptying for the second
-        var color = cycle % 2 == 0 ? ctx.Settings.Color : ctx.Settings.Color2;
+        var color = ctx.Palette((cycle % 4) / 3.0);
         for (int z = 0; z < count; z++)
         {
             double level = phase < count ? Smooth(phase - z) : 1 - Smooth(phase - count - z);
@@ -174,7 +176,8 @@ public sealed class LavaLampEffect : ZoneEffect
         {
             double mix = Smooth((EffectMath.Noise(z * 0.6 + 4, ctx.Time * 0.22) - 0.2) / 0.6);
             double glow = 0.55 + 0.45 * EffectMath.Noise(z * 0.8 + 30, ctx.Time * 0.3);
-            zones[z] = Rgb.Lerp(ctx.Primary(U(z, count)), ctx.Settings.Color2, mix).Scale(glow);
+            zones[z] = (!ctx.Settings.AutoColor
+                ? ctx.Palette(mix) : Rgb.Lerp(ctx.Primary(U(z, count)), ctx.Settings.Color2, mix)).Scale(glow);
         }
     }
 }
@@ -203,7 +206,9 @@ public sealed class PartyEffect : ZoneEffect
         {
             lastStep = step;
             int zone = random.Next(count);
-            colors[zone] = Rgb.FromHsv(random.NextDouble() * 360);
+            colors[zone] = ctx.Settings.AutoColor
+                ? Rgb.FromHsv(random.NextDouble() * 360)
+                : ctx.Palette(random.NextDouble());
             litAt[zone] = ctx.Time;
         }
         for (int z = 0; z < count; z++)
@@ -257,11 +262,9 @@ public sealed class DayAndNightEffect : ZoneEffect
     }
 }
 
-/// <summary>Red on the left, blue on the right, flashing in turn like a siren.</summary>
+/// <summary>Colour 1 on the left, colour 2 on the right, flashing in turn like a siren.</summary>
 public sealed class SirenEffect : ZoneEffect
 {
-    static readonly Rgb Red = new(255, 0, 0), Blue = new(0, 40, 255);
-
     public override string Id => "nitro-siren";
     public override string Name => "Siren";
 
@@ -277,9 +280,10 @@ public sealed class SirenEffect : ZoneEffect
         int midRight = (count + 1) / 2;
         for (int z = 0; z < count; z++)
         {
-            if (z < midLeft) zones[z] = Red.Scale(left);
-            else if (z >= midRight) zones[z] = Blue.Scale(right);
-            else zones[z] = EffectMath.Max(Red.Scale(left * 0.45), Blue.Scale(right * 0.45));
+            double u = U(z, count);
+            if (z < midLeft) zones[z] = ctx.Primary(u).Scale(left);
+            else if (z >= midRight) zones[z] = ctx.Secondary(u).Scale(right);
+            else zones[z] = EffectMath.Max(ctx.Primary(u).Scale(left * 0.45), ctx.Secondary(u).Scale(right * 0.45));
         }
     }
 }
@@ -308,7 +312,8 @@ public sealed class MusicZonesEffect : ZoneEffect
         {
             double level = Math.Clamp(bands[z], 0, 1);
             shown[z] = level >= shown[z] ? level : shown[z] + (level - shown[z]) * fall;
-            zones[z] = Rgb.Lerp(ctx.Primary(U(z, count)), ctx.Settings.Color2, shown[z]).Scale(0.08 + 0.92 * shown[z]);
+            zones[z] = (!ctx.Settings.AutoColor
+                ? ctx.Palette(shown[z]) : Rgb.Lerp(ctx.Primary(U(z, count)), ctx.Settings.Color2, shown[z])).Scale(0.08 + 0.92 * shown[z]);
         }
     }
 }
@@ -337,7 +342,7 @@ public sealed class BeatColourEffect : ZoneEffect
         flash = Math.Max(0, flash - ctx.DeltaTime * 2.5);
         double level = 0.15 + 0.85 * flash;
         for (int z = 0; z < zones.Length; z++)
-            zones[z] = (ctx.Settings.AutoColor ? Rgb.FromHsv(hue + z * 12) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, hue / 360)).Scale(level);
+            zones[z] = (ctx.Settings.AutoColor ? Rgb.FromHsv(hue + z * 12) : ctx.Palette(hue / 360)).Scale(level);
     }
 }
 
@@ -425,9 +430,19 @@ public sealed class TypingRippleEffect : ZoneEffect
 /// <summary>Each zone warms up as you type in it and cools down when you stop. Also works as an overlay.</summary>
 public sealed class ZoneHeatEffect : ZoneEffect
 {
-    const double PerPress = 0.07, CoolingPerSecond = 0.12;
+    const double PerPress = 0.09, RiseSeconds = 0.08, GlowSeconds = 0.8;
+    const double CoolingRate = 0.24, CoolingOffset = 0.25;
 
-    readonly double[] heat = new double[MaxZones];
+    struct Zone
+    {
+        public double Heat;
+        public double Rising;
+        public double Glow;
+    }
+
+    readonly Zone[] warmth = new Zone[MaxZones];
+    double lastTime;
+    int lastCount;
 
     public override string Id => "nitro-type-heat";
     public override string Name => "Zone heat";
@@ -438,17 +453,47 @@ public sealed class ZoneHeatEffect : ZoneEffect
     protected override void RenderZones(Rgb[] zones, in EffectContext ctx)
     {
         int count = zones.Length;
-        foreach (int cell in ctx.Presses)
-        {
-            int zone = ZoneLayout.ZoneOf(cell, count);
-            if (zone >= 0) heat[zone] = Math.Min(1, heat[zone] + PerPress);
-        }
-        double cooling = Math.Clamp(ctx.DeltaTime, 0, 0.1) * CoolingPerSecond;
+        if (count != lastCount || ctx.RealTime < lastTime)
+            Array.Clear(warmth);
+
+        // Cool the previous frame first, including time spent dimmed or between slow device frames.
+        // The offset lets a single tap die out in 1.3 s and a fully hot zone in 6.7 s.
+        double elapsed = Math.Max(0, ctx.RealTime - lastTime);
+        lastTime = ctx.RealTime;
+        lastCount = count;
+        double cooling = Math.Exp(-CoolingRate * elapsed);
+        double rise = Math.Exp(-elapsed / RiseSeconds);
         for (int z = 0; z < count; z++)
         {
-            heat[z] = Math.Max(0, heat[z] - cooling);
-            if (heat[z] <= 0) continue;
-            zones[z] = ctx.Settings.AutoColor ? Rgb.FromHsv(240 - 240 * heat[z]).Scale(Math.Min(1, heat[z] * 2)) : EffectMath.Fire(heat[z]);
+            ref var zone = ref warmth[z];
+            zone.Heat = Math.Max(0, (zone.Heat + CoolingOffset) * cooling - CoolingOffset);
+            zone.Rising *= rise;
+            zone.Glow = Math.Max(0, zone.Glow - elapsed / GlowSeconds);
+        }
+
+        for (int i = 0; i < ctx.Presses.Count; i++)
+        {
+            int index = ZoneLayout.ZoneOf(ctx.Presses[i], count);
+            if (index < 0) continue;
+            ref var zone = ref warmth[index];
+            // Each tap is visible immediately. Ease in most of the new heat, with
+            // diminishing gains so a short burst still has room to change colour.
+            double added = Math.Min(1 - zone.Heat, PerPress * (1 - 0.7 * zone.Heat));
+            zone.Heat += added;
+            zone.Rising += added * 0.75;
+            zone.Glow = 1;
+        }
+
+        for (int z = 0; z < count; z++)
+        {
+            ref var zone = ref warmth[z];
+            if (zone.Heat <= 0) continue;
+            double shown = Math.Max(0, zone.Heat - zone.Rising);
+            // Keep the hottest fire golden. In rainbow mode only sustained heat moves the hue.
+            double level = 0.87 * shown + (0.17 - 0.11 * shown) * Smooth(zone.Glow);
+            zones[z] = ctx.Settings.AutoColor
+                ? Rgb.FromHsv(240 * (1 - shown), value: Math.Min(1, level * 2))
+                : EffectMath.Fire(level);
         }
     }
 }
@@ -480,7 +525,7 @@ public sealed class TypingSpeedEffect : ZoneEffect
         double target = Math.Min(1, presses.Count / WindowSeconds / FullSpeed);
         shown += (target - shown) * Math.Clamp(ctx.DeltaTime * 3, 0, 1);
 
-        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(200 - 200 * shown) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, shown);
+        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(200 - 200 * shown) : ctx.Palette(shown);
         double level = 0.3 + 0.7 * shown;
         for (int z = 0; z < zones.Length; z++) zones[z] = color.Scale(level);
     }

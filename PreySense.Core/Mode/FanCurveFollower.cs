@@ -2,6 +2,13 @@ using System.Collections.Generic;
 
 namespace PreySense.Mode;
 
+public enum SoftwareFanResponseMode
+{
+    Fast = 0,
+    Balanced = 1,
+    Smooth = 2
+}
+
 /// <summary>
 /// Optional live package thermal hints for Software demand smoothing only.
 /// <see cref="EffectiveThermalLimitC"/> is verified PROCHOT/TCC activation (°C), not TjMax.
@@ -20,7 +27,7 @@ public readonly record struct SoftwareCpuThermalHints(
 public sealed class SoftwareCpuTempFilter
 {
     /// <summary>Conservative rising time constant when package power is unavailable or invalid.</summary>
-    public const double DefaultTimeConstantSeconds = 3.0;
+    public const double DefaultTimeConstantSeconds = 3.5;
 
     /// <summary>
     /// Default immediate upward raw-tracking ceiling when no verified effective thermal limit is available.
@@ -31,7 +38,7 @@ public sealed class SoftwareCpuTempFilter
     public const int DefaultSafetyOverrideTempC = DefaultImmediateRawTempC;
 
     public const double RisingQuietTauSeconds = 5.5;
-    public const double RisingLoadedTauSeconds = 1.75;
+    public const double RisingLoadedTauSeconds = 2.0;
     public const double FallingTauSeconds = 4.5;
 
     /// <summary>Universal Software rising-tau quiet RAPL breakpoint (calibrated on PHN16S-71; not a per-CPU optimum).</summary>
@@ -41,17 +48,34 @@ public sealed class SoftwareCpuTempFilter
     public const float LoadedPackagePowerWatts = 35f;
 
     private readonly int _defaultImmediateRawTempC;
+    private SoftwareFanResponseMode _responseMode = SoftwareFanResponseMode.Balanced;
     private double? _smoothedTempC;
     private long _lastTimestampMs;
 
     public SoftwareCpuTempFilter(
         double timeConstantSeconds = DefaultTimeConstantSeconds,
-        int safetyOverrideTempC = DefaultImmediateRawTempC)
+        int safetyOverrideTempC = DefaultImmediateRawTempC,
+        SoftwareFanResponseMode responseMode = SoftwareFanResponseMode.Balanced)
     {
-        // timeConstantSeconds retained for call-site compatibility; production uses adaptive taus.
+        // timeConstantSeconds retained for call-site compatibility; production uses ResponseMode presets.
         _ = timeConstantSeconds;
         _defaultImmediateRawTempC = safetyOverrideTempC > 0 ? safetyOverrideTempC : DefaultImmediateRawTempC;
+        ResponseMode = responseMode;
     }
+
+    public SoftwareFanResponseMode ResponseMode
+    {
+        get => _responseMode;
+        set => _responseMode = Enum.IsDefined(value) ? value : SoftwareFanResponseMode.Balanced;
+    }
+
+    public static (double QuietRiseSeconds, double LoadedRiseSeconds, double FallbackRiseSeconds, double FallSeconds) GetResponseTaus(
+        SoftwareFanResponseMode mode) => mode switch
+    {
+        SoftwareFanResponseMode.Fast => (3.0, 1.75, 2.0, FallingTauSeconds),
+        SoftwareFanResponseMode.Smooth => (8.0, 5.0, 5.0, FallingTauSeconds),
+        _ => (RisingQuietTauSeconds, RisingLoadedTauSeconds, DefaultTimeConstantSeconds, FallingTauSeconds),
+    };
 
     /// <summary>Current internal EMA state (°C), if seeded.</summary>
     public double? SmoothedTempC => _smoothedTempC;
@@ -115,7 +139,8 @@ public sealed class SoftwareCpuTempFilter
         }
 
         double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
-        double tau = rising ? ResolveRisingTau(packagePowerWatts) : FallingTauSeconds;
+        var (quietTau, loadedTau, fallbackTau, fallTau) = GetResponseTaus(_responseMode);
+        double tau = rising ? ResolveRisingTau(packagePowerWatts, quietTau, loadedTau, fallbackTau) : fallTau;
         double alpha = 1.0 - Math.Exp(-dtSec / tau);
         _smoothedTempC = _smoothedTempC.Value + alpha * (raw - _smoothedTempC.Value);
         _lastTimestampMs = nowMs;
@@ -123,7 +148,11 @@ public sealed class SoftwareCpuTempFilter
         return (int)Math.Round(_smoothedTempC.Value);
     }
 
-    private static double ResolveRisingTau(float? packagePowerWatts)
+    private static double ResolveRisingTau(
+        float? packagePowerWatts,
+        double quietTauSeconds,
+        double loadedTauSeconds,
+        double fallbackTauSeconds)
     {
         if (packagePowerWatts is float power && float.IsFinite(power) && power > 0f)
         {
@@ -131,11 +160,87 @@ public sealed class SoftwareCpuTempFilter
                 (power - QuietPackagePowerWatts) / (LoadedPackagePowerWatts - QuietPackagePowerWatts),
                 0.0,
                 1.0);
-            return RisingQuietTauSeconds + (RisingLoadedTauSeconds - RisingQuietTauSeconds) * t;
+            return quietTauSeconds + (loadedTauSeconds - quietTauSeconds) * t;
         }
 
-        // Missing/invalid RAPL: always the conservative 3 s rise (never quiet 5.5 s).
-        return DefaultTimeConstantSeconds;
+        // Missing/invalid RAPL uses the active preset's conservative fallback rise (never quiet tau).
+        return fallbackTauSeconds;
+    }
+}
+
+/// <summary>
+/// Software-only GPU temperature filter. Uses a 2-second EMA across valid measured temperatures
+/// with immediate upward raw tracking at or above the safety ceiling (85 °C) and clean resets on
+/// sleep or telemetry loss. Displayed GPU temperature is never altered here.
+/// </summary>
+public sealed class SoftwareGpuTempFilter
+{
+    public const double TimeConstantSeconds = 2.0;
+    public const int DefaultImmediateRawTempC = 85;
+
+    private readonly double _timeConstantSeconds;
+    private readonly int _immediateRawTempC;
+    private double? _smoothedTempC;
+    private long _lastTimestampMs;
+
+    public SoftwareGpuTempFilter(
+        double timeConstantSeconds = TimeConstantSeconds,
+        int immediateRawTempC = DefaultImmediateRawTempC)
+    {
+        _timeConstantSeconds = timeConstantSeconds > 0 ? timeConstantSeconds : TimeConstantSeconds;
+        _immediateRawTempC = immediateRawTempC > 0 ? immediateRawTempC : DefaultImmediateRawTempC;
+    }
+
+    /// <summary>Current internal EMA state (°C), if seeded.</summary>
+    public double? SmoothedTempC => _smoothedTempC;
+
+    public void Reset()
+    {
+        _smoothedTempC = null;
+        _lastTimestampMs = 0;
+    }
+
+    public int Update(int? rawGpuTempC, long nowMs, bool freezeFalling = false)
+    {
+        if (rawGpuTempC is not int raw || raw <= 0 || raw > 125)
+            return _smoothedTempC.HasValue ? (int)Math.Round(_smoothedTempC.Value) : 0;
+
+        bool immediateZone = raw >= _immediateRawTempC;
+
+        if (!_smoothedTempC.HasValue || _lastTimestampMs <= 0)
+        {
+            _smoothedTempC = raw;
+            _lastTimestampMs = nowMs;
+            return raw;
+        }
+
+        if (nowMs <= _lastTimestampMs)
+        {
+            if (immediateZone && raw > _smoothedTempC.Value)
+                _smoothedTempC = raw;
+            return (int)Math.Round(_smoothedTempC.Value);
+        }
+
+        bool rising = raw > _smoothedTempC.Value;
+        if (immediateZone && rising)
+        {
+            _smoothedTempC = raw;
+            _lastTimestampMs = nowMs;
+            return raw;
+        }
+
+        if (freezeFalling && !rising)
+        {
+            _lastTimestampMs = nowMs;
+            return (int)Math.Round(_smoothedTempC.Value);
+        }
+
+        double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
+        double alpha = 1.0 - Math.Exp(-dtSec / _timeConstantSeconds);
+        _smoothedTempC = _smoothedTempC.Value + alpha * (raw - _smoothedTempC.Value);
+        _lastTimestampMs = nowMs;
+
+        return (int)Math.Round(_smoothedTempC.Value);
     }
 }
 
@@ -193,6 +298,9 @@ public sealed class FanCurveFollower
         int temp = Math.Clamp(temperatureC, 0, 125);
         if (profile?.SoftwareCoolingPoints is not { Count: > 0 } shared)
             return 0;
+        IFanBoostReference? reference = factoryTable?.Layout.UsesFactoryBoost == true ? factoryTable : profile.RomCurve;
+        if (!absoluteOfMaxRpm && reference is not null)
+            return reference.EstimateBoostPercentAtTemperature(temp, FactoryCurveTarget(shared, reference, temp, gpu), gpu);
         return absoluteOfMaxRpm && factoryTable is not null && shared[0].CpuTargetRpm.HasValue
             ? factoryTable.EstimateAbsoluteBoostPercent(EvaluateTargetRpmAtTemperature(profile, temp, gpu, factoryTable, true), gpu)
             : EvaluateCoolingDemandAtTemperature(shared, temp, gpu);
@@ -211,6 +319,8 @@ public sealed class FanCurveFollower
         if (absoluteOfMaxRpm && shared[0].CpuTargetRpm.HasValue)
             return EvaluateSharedTargetRpm(shared, EvaluateCoolingPosition(shared, temperatureC, gpu, out _), gpu, factoryTable.MaxRpm(gpu));
 
+        if (!absoluteOfMaxRpm && factoryTable.Layout.UsesFactoryBoost)
+            return FactoryCurveTarget(shared, factoryTable, temperatureC, gpu);
         int demand = EvaluateCoolingDemandAtTemperature(shared, temperatureC, gpu);
         return absoluteOfMaxRpm
             ? factoryTable.EstimateAbsoluteTargetRpm(demand, gpu)
@@ -250,7 +360,14 @@ public sealed class FanCurveFollower
 
         int cpuTempWithHysteresis = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
         int rawCpu, rawGpu, stage;
-        if (excludeGpu)
+        if (!shared[0].CpuTargetRpm.HasValue && HasSeparateDemand(shared))
+        {
+            var demands = EvaluatePairedDemand(shared, cpuTempWithHysteresis, actualGpu, excludeGpu, clampedHyst);
+            stage = demands.Stage;
+            rawCpu = Math.Clamp((safeMaxCpu * demands.Cpu + 50) / 100, safeMinCpu, safeMaxCpu);
+            rawGpu = Math.Clamp((safeMaxGpu * demands.Gpu + 50) / 100, safeMinGpu, safeMaxGpu);
+        }
+        else if (excludeGpu)
         {
             _gpuEffectiveTemp = null;
             if (shared[0].CpuTargetRpm.HasValue)
@@ -310,6 +427,17 @@ public sealed class FanCurveFollower
         var (excludeGpu, actualGpu) = ResolveGpuChannel(actualCpu, gpuTemp, gpuThermalPolicy);
 
         int cpuTempWithHysteresis = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
+        bool factoryBoost = !absoluteOfMaxRpm && factoryTable?.Layout.UsesFactoryBoost == true;
+        if (factoryBoost || profile.RomCurve is not null || (!shared[0].CpuTargetRpm.HasValue && HasSeparateDemand(shared)))
+        {
+            var (cpu, gpu, point) = EvaluatePairedDemand(shared, cpuTempWithHysteresis, actualGpu, excludeGpu,
+                clampedHyst, factoryBoost ? factoryTable : profile.RomCurve);
+            _cpuStage = _gpuStage = point;
+            return (
+                ApplyDecreaseDelay(cpu, delaySeconds, effectiveNow, ref _cpuLastAppliedBoost, ref _cpuDecreasePendingSinceMs),
+                ApplyDecreaseDelay(gpu, delaySeconds, effectiveNow, ref _gpuLastAppliedBoost, ref _gpuDecreasePendingSinceMs),
+                point);
+        }
         if (absoluteOfMaxRpm && factoryTable is not null && shared[0].CpuTargetRpm.HasValue)
         {
             double position;
@@ -358,6 +486,58 @@ public sealed class FanCurveFollower
         return (boost, boost, stage);
     }
 
+    private static bool HasSeparateDemand(IReadOnlyList<SoftwareCoolingPoint> points)
+    {
+        for (int i = 0; i < points.Count; i++)
+            if (points[i].GpuCoolingPercent.HasValue) return true;
+        return false;
+    }
+
+    private (int Cpu, int Gpu, int Stage) EvaluatePairedDemand(IReadOnlyList<SoftwareCoolingPoint> points,
+        int cpuTemperature, int gpuTemperature, bool excludeGpu, int hysteresis, IFanBoostReference? factory = null)
+    {
+        if (excludeGpu) _gpuEffectiveTemp = null;
+        int stage;
+        double position = excludeGpu
+            ? EvaluateCoolingPosition(points, cpuTemperature, false, out stage)
+            : SharedCoolingPosition(points, cpuTemperature,
+                UpdateEffectiveTemp(gpuTemperature, ref _gpuEffectiveTemp, hysteresis), out stage);
+        int left = (int)position;
+        int right = Math.Min(left + 1, points.Count - 1);
+        int Demand(bool gpu)
+        {
+            if (factory is null)
+                return (int)Math.Round(points[left].Demand(gpu) +
+                    (points[right].Demand(gpu) - points[left].Demand(gpu)) * (position - left), MidpointRounding.AwayFromZero);
+
+            int temperature = gpu ? _gpuEffectiveTemp ?? cpuTemperature : cpuTemperature;
+            int target = FactoryCurveTarget(points, factory, position, temperature, gpu);
+            return factory.EstimateBoostPercentAtTemperature(temperature, target, gpu);
+        }
+        return (Demand(false), Demand(true), stage);
+    }
+
+    // Interpolate RPM endpoints first. Interpolating headroom percentages would bend
+    // a straight line at every change of the underlying factory stage.
+    public static int FactoryCurveTarget(IReadOnlyList<SoftwareCoolingPoint> points, IFanBoostReference table,
+        int temperature, bool gpu) =>
+        FactoryCurveTarget(points, table, EvaluateCoolingPosition(points, temperature, gpu, out _), temperature, gpu);
+
+    private static int FactoryCurveTarget(IReadOnlyList<SoftwareCoolingPoint> points, IFanBoostReference table,
+        double position, int temperature, bool gpu)
+    {
+        int left = (int)position;
+        int right = Math.Min(left + 1, points.Count - 1);
+        int floor = table.EstimateTargetRpmAtTemperature(temperature, 0, gpu);
+        if (points[left].Demand(gpu) == 0 && (position == left || points[right].Demand(gpu) == 0))
+            return floor;
+
+        int Target(int i) => table.EstimateTargetRpmAtTemperature(points[i].Temperature(gpu), points[i].Demand(gpu), gpu);
+        int start = Target(left);
+        int rpm = (int)Math.Round(start + (Target(right) - start) * (position - left), MidpointRounding.AwayFromZero);
+        return Math.Max(floor, rpm);
+    }
+
     private static int EvaluateSharedTargetRpm(IReadOnlyList<SoftwareCoolingPoint> points,
         double position, bool gpu, int max, int min = 0)
     {
@@ -400,7 +580,7 @@ public sealed class FanCurveFollower
     {
         stage = 0;
         if (points.Count == 0) return 0;
-        if (temperature < points[0].Temperature(gpu)) return points[0].CoolingPercent;
+        if (temperature < points[0].Temperature(gpu)) return points[0].Demand(gpu);
 
         stage = 1;
         for (int i = 1; i < points.Count; i++)
@@ -414,10 +594,10 @@ public sealed class FanCurveFollower
             var left = points[i - 1];
             int offset = temperature - left.Temperature(gpu);
             int width = right.Temperature(gpu) - left.Temperature(gpu);
-            double demand = left.CoolingPercent + (right.CoolingPercent - left.CoolingPercent) * (double)offset / width;
+            double demand = left.Demand(gpu) + (right.Demand(gpu) - left.Demand(gpu)) * (double)offset / width;
             return (int)Math.Round(demand, MidpointRounding.AwayFromZero);
         }
-        return points[^1].CoolingPercent;
+        return points[^1].Demand(gpu);
     }
 
     /// <summary>

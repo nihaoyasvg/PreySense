@@ -19,6 +19,8 @@ public sealed class LocalizationService : INotifyPropertyChanged
 
     private string _currentLanguage = "en-US";
 
+    public static bool IsRefreshingUi { get; private set; }
+
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? LanguageChanged;
 
@@ -40,7 +42,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
 
     public static void Initialize()
     {
-        string saved = ConfigurationService.Instance.GetCurrent().General.Language;
+        string saved = ConfigurationService.Instance.GetGeneralSettings().Language;
         if (string.IsNullOrWhiteSpace(saved))
             saved = CultureInfo.CurrentUICulture.Name;
         SetLanguage(saved, persist: false);
@@ -74,7 +76,9 @@ public sealed class LocalizationService : INotifyPropertyChanged
             || !string.Equals(CultureInfo.CurrentUICulture.Name, normalized, StringComparison.OrdinalIgnoreCase);
 
         _currentLanguage = normalized;
-        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(normalized);
+        var culture = CultureInfo.GetCultureInfo(normalized);
+        CultureInfo.CurrentUICulture = culture;
+        CultureInfo.DefaultThreadCurrentUICulture = culture;
         // Intentionally do not change CurrentCulture — telemetry/number formatting stays invariant/user-regional.
 
         if (persist)
@@ -83,7 +87,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
         if (!changed)
             return;
 
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+        // Notify indexer bindings once (avoids duplicate full-tree layout passes).
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
         LanguageChanged?.Invoke(this, EventArgs.Empty);
 
@@ -93,20 +97,48 @@ public sealed class LocalizationService : INotifyPropertyChanged
         if (app is null || !app.Dispatcher.CheckAccess())
             return;
 
-        foreach (System.Windows.Window window in app.Windows)
+        IsRefreshingUi = true;
+        try
         {
-            window.Language = System.Windows.Markup.XmlLanguage.GetLanguage(_currentLanguage);
-            RefreshComboItemTemplates(window);
+            var xmlLang = System.Windows.Markup.XmlLanguage.GetLanguage(_currentLanguage);
+            foreach (System.Windows.Window window in app.Windows)
+            {
+                if (!Equals(window.Language, xmlLang))
+                    window.Language = xmlLang;
+                RefreshComboItemTemplates(window);
+            }
+        }
+        finally
+        {
+            IsRefreshingUi = false;
         }
     }
 
     private static void RefreshComboItemTemplates(System.Windows.DependencyObject root)
     {
-        if (root is System.Windows.Controls.ComboBox combo && combo.ItemsSource != null && combo.Items.Count > 0)
+        if (root is System.Windows.Controls.ComboBox combo && combo.Items.Count > 0)
         {
-            combo.Items.Refresh();
-            var binding = combo.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedIndexProperty);
-            binding?.UpdateTarget();
+            if (combo.ItemsSource != null)
+            {
+                combo.Items.Refresh();
+                combo.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedIndexProperty)?.UpdateTarget();
+                combo.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedItemProperty)?.UpdateTarget();
+            }
+            else
+            {
+                foreach (var obj in combo.Items)
+                {
+                    if (obj is System.Windows.Controls.ComboBoxItem cbi)
+                        cbi.GetBindingExpression(System.Windows.Controls.ContentControl.ContentProperty)?.UpdateTarget();
+                }
+                int selectedIdx = combo.SelectedIndex;
+                if (selectedIdx >= 0 && selectedIdx < combo.Items.Count)
+                {
+                    // Re-sync WPF SelectionBoxItem presenter so the closed-state header text updates immediately.
+                    combo.SelectedIndex = -1;
+                    combo.SelectedIndex = selectedIdx;
+                }
+            }
         }
 
         int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);

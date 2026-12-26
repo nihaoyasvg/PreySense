@@ -1,8 +1,7 @@
-using System;
 using PreySense.Core.Driver;
-using PreySense.Frontend.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.ViewModels
 {
@@ -10,7 +9,7 @@ namespace PreySense.Frontend.ViewModels
     {
         public void ResetModeToCapturedFactoryDefaults(int modeIndex)
         {
-            var tuning = TuningStore.GetCurrent().Tuning;
+            var tuning = TuningStore.GetTuningSettings();
             if (!tuning.HasFactoryDefaults || !tuning.FactoryDefaults.TryGetValue(TuningModeName(modeIndex), out var profile)
                 || profile.CpuPl1Watts is null || profile.CpuPl2Watts is null || profile.TauSeconds is null)
             {
@@ -90,9 +89,12 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(BatteryAvailableModeIndex));
             foreach (var editor in KeyboardModeColorEditors)
                 editor.NotifyLanguageChanged();
-            RebuildSecondaryLightingModes();
             NotifyGpuCapabilitiesChanged();
             UpdateModeName(ActivePowerMode);
+            ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
+            CoverModeName = ResolveCoverModeName(CoverLightingMode);
+            RebuildSecondaryLightingModes();
+            _lightingStudio?.RefreshLocalization();
         }
 
         private void OnLanguageChanged(object? sender, EventArgs e)

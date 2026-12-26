@@ -8,7 +8,7 @@ using PreySense.Lighting.Layout;
 namespace PreySense.Rgb;
 
 /// <summary>
-/// Reuses PreySense's active global <c>KeyboardHook</c> via <see cref="KeyboardActivity.PhysicalKeyScanDown"/>
+/// Reuses PreySense's Raw Input or global hook via <see cref="KeyboardActivity.PhysicalKeyEventDown"/>
 /// whenever available so reactive typing never installs a duplicate <c>WH_KEYBOARD_LL</c> hook.
 /// Falls back to <see cref="WindowsKeyHook"/> when no global hook is active.
 /// </summary>
@@ -21,9 +21,9 @@ public sealed class PreySenseKeyPressSource : IKeyPressSource
 
     public PreySenseKeyPressSource()
     {
-        if (KeyboardActivity.HasActiveScanHook)
+        if (KeyboardActivity.HasActiveScanHook || KeyboardActivity.IsBuiltInWakeIsolationActive)
         {
-            KeyboardActivity.PhysicalKeyScanDown += OnPhysicalKeyScanDown;
+            KeyboardActivity.PhysicalKeyEventDown += OnPhysicalKeyEventDown;
         }
         else
         {
@@ -32,10 +32,10 @@ public sealed class PreySenseKeyPressSource : IKeyPressSource
         }
     }
 
-    private void OnPhysicalKeyScanDown(uint scanCode, bool extended)
+    private void OnPhysicalKeyEventDown(uint scanCode, bool extended, uint vkCode)
     {
         if (_disposed) return;
-        if (ScanCodes.CellFor((int)scanCode, extended) is int cell) CellPressed?.Invoke(cell);
+        if (ScanCodes.CellFor((int)scanCode, extended, vkCode) is int cell) CellPressed?.Invoke(cell);
     }
 
     private void OnFallbackCellPressed(int cell)
@@ -47,7 +47,7 @@ public sealed class PreySenseKeyPressSource : IKeyPressSource
     {
         if (_disposed) return;
         _disposed = true;
-        KeyboardActivity.PhysicalKeyScanDown -= OnPhysicalKeyScanDown;
+        KeyboardActivity.PhysicalKeyEventDown -= OnPhysicalKeyEventDown;
         if (_fallbackHook is not null)
         {
             _fallbackHook.CellPressed -= OnFallbackCellPressed;

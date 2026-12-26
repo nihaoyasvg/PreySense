@@ -60,7 +60,7 @@ public partial class MainViewModel
 
     private bool IsModeCpuBoostTuningEnabled(byte mode)
     {
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = ReadTuningSettings();
         return ProfileForMode(tuning, mode).ApplyCpuBoost;
     }
 
@@ -76,7 +76,11 @@ public partial class MainViewModel
             return true;
         }
         _lastCpuBoostApplySucceeded = CpuBoostWriter(boost);
-        if (!_lastCpuBoostApplySucceeded) DiagnosticMessage = "Could not apply CPU boost.";
+        if (!_lastCpuBoostApplySucceeded)
+        {
+            if (_dispatcher == null || _dispatcher.CheckAccess()) DiagnosticMessage = "Could not apply CPU boost.";
+            else _ = _dispatcher.BeginInvoke(() => DiagnosticMessage = "Could not apply CPU boost.");
+        }
         return _lastCpuBoostApplySucceeded;
     }
 

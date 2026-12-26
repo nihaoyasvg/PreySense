@@ -9,13 +9,16 @@ namespace PreySense.Rgb;
 [SupportedOSPlatform("windows")]
 public sealed partial class OemUsbLightingDevice : IDisposable
 {
-    private const string AcerMutexFormat = @"Global\ECHIDFeatureVID_{0:X4}&PID_{1:X4}";
     private const ushort AcerVendorId = 0x04f2;
     private readonly object _gate = new();
     private readonly SafeFileHandle _handle;
     private readonly byte[] _frameBuffer = new byte[512];
     private readonly byte[] _outputReportBuffer = new byte[65];
     private readonly byte[] _featureReportBuffer = new byte[9];
+    private Mutex? _acerMutex;
+    private AcerMutexReleaser? _acerMutexReleaser;
+    private long _nextAcerMutexLookupTicks;
+    private bool _acerMutexInaccessible;
     private bool _initialized;
     private bool _disposed;
     public string Id { get; }
@@ -36,10 +39,14 @@ public sealed partial class OemUsbLightingDevice : IDisposable
     }
 
     /// <summary>Reads identity and capabilities only. Discovery does not send reports.</summary>
-    public static IReadOnlyList<OemUsbLightingDevice> Discover()
+    public static IReadOnlyList<OemUsbLightingDevice> Discover() =>
+        Discover(EnekRgbClient.EnumerateAllHidPaths().Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+
+    internal static IReadOnlyList<OemUsbLightingDevice> Discover(IReadOnlyList<string> hidPaths)
     {
         var devices = new List<OemUsbLightingDevice>();
-        foreach (var path in EnekRgbClient.EnumerateAllHidPaths().Distinct(StringComparer.OrdinalIgnoreCase))
+        bool? hasDarfonBa51Keyboard = null;
+        foreach (var path in hidPaths)
         {
             // Bound probing to paths with vendor identities recovered from OEM status exports.
             if (!path.Contains("vid_04f2", StringComparison.OrdinalIgnoreCase) &&
@@ -60,6 +67,12 @@ public sealed partial class OemUsbLightingDevice : IDisposable
                     case 0x0d62: family = OemUsbKeyboardFamily.Darfon; expectedPage = 0xff01; break;
                     case 0x05af: family = OemUsbKeyboardFamily.Sunrex; expectedPage = 0xff02; break;
                     default: continue;
+                }
+                if (family == OemUsbKeyboardFamily.Darfon && attributes.ProductId == DarfonCoverLogoProtocol.ProductId)
+                {
+                    hasDarfonBa51Keyboard ??= HasHidKeyboardCollectionForDevice(hidPaths, "vid_0d62&pid_ba51");
+                    if (!hasDarfonBa51Keyboard.Value)
+                        continue; // Handled by DarfonCoverLogoDevice as the 3-segment Cover Logo.
                 }
                 if (!OemUsbLightingProtocol.IsKnownProduct(family, attributes.ProductId)) continue;
                 if (!HidD_GetPreparsedData(handle, out var preparsed)) continue;
@@ -89,6 +102,35 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         return devices.AsReadOnly();
     }
 
+    internal static bool HasHidKeyboardCollectionForDevice(IEnumerable<string> hidPaths, string vidPidFragment)
+    {
+        foreach (string path in hidPaths)
+        {
+            if (!path.Contains(vidPidFragment, StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                using var handle = CreateFile(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (handle.IsInvalid || !HidD_GetPreparsedData(handle, out var preparsed))
+                    continue;
+                try
+                {
+                    if (HidP_GetCaps(preparsed, out var caps) == 0x00110000
+                        && caps.UsagePage == 0x0001
+                        && caps.Usage == 0x0006)
+                    {
+                        return true;
+                    }
+                }
+                finally { HidD_FreePreparsedData(preparsed); }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
+            {
+            }
+        }
+        return false;
+    }
+
     public bool TryReadBrightness(out int brightness)
     {
         brightness = 0;
@@ -98,7 +140,8 @@ public sealed partial class OemUsbLightingDevice : IDisposable
             if (_disposed) return false;
             try
             {
-                using var _ = AcquireAcerMutex();
+                if (!TryAcquireAcerMutex(out var acerMutex)) return false;
+                using var _ = acerMutex;
                 byte[] query = [0x00, 0x88, 0, 0, 0, 0, 0, 0, 0x77];
                 if (!HidD_SetFeature(_handle, query, query.Length)) return false;
                 byte[] response = new byte[9];
@@ -139,8 +182,8 @@ public sealed partial class OemUsbLightingDevice : IDisposable
     {
         // Shared OEM Direct mode stores brightness at offset 0x44 and copies it into the commit report.
         var level = OemUsbLightingProtocol.MapBrightnessPercent(brightness);
-        var (beforeBodyDelayMs, betweenWritesDelayMs, beforeCommitDelayMs) = OemUsbLightingProtocol.GetTransferTimings(Family);
-        using var _ = AcquireAcerMutex();
+        if (!TryAcquireAcerMutex(out var acerMutex)) return false;
+        using var _ = acerMutex;
         if (!_initialized)
         {
             if (!WriteOutput(OemUsbLightingProtocol.InitializationReportSpan)) return false;
@@ -149,43 +192,73 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         }
         OemUsbLightingProtocol.WriteBeginFeatureReport(_featureReportBuffer);
         if (!WriteFeature(_featureReportBuffer)) return false;
-        if (beforeBodyDelayMs > 0) Thread.Sleep(beforeBodyDelayMs);
         for (int offset = 0; offset < frameLength; offset += 64)
         {
             int count = Math.Min(64, frameLength - offset);
             Array.Clear(_outputReportBuffer, 0, _outputReportBuffer.Length);
             Buffer.BlockCopy(_frameBuffer, offset, _outputReportBuffer, 1, count);
             if (!WriteOutputPrepared(_outputReportBuffer)) return false;
-            if (betweenWritesDelayMs > 0) Thread.Sleep(betweenWritesDelayMs);
         }
-        if (beforeCommitDelayMs > 0) Thread.Sleep(beforeCommitDelayMs);
         OemUsbLightingProtocol.WriteCommitFeatureReport((byte)level, _featureReportBuffer);
         if (!WriteFeature(_featureReportBuffer)) return false;
         LastError = null;
         return true;
     }
 
-    private IDisposable? AcquireAcerMutex()
+    private bool TryAcquireAcerMutex(out IDisposable? releaser)
     {
-        if (Family != OemUsbKeyboardFamily.Acer) return null;
-        Mutex? mutex = null;
+        releaser = null;
+        if (Family != OemUsbKeyboardFamily.Acer) return true;
         try
         {
-            if (Mutex.TryOpenExisting(string.Format(AcerMutexFormat, AcerVendorId, ProductId), out mutex))
+            if (_acerMutex is null && !_acerMutexInaccessible)
             {
-                try
+                long now = Environment.TickCount64;
+                if (now >= _nextAcerMutexLookupTicks)
                 {
-                    if (mutex.WaitOne(1000)) return new AcerMutexReleaser(mutex);
-                }
-                catch (AbandonedMutexException)
-                {
-                    return new AcerMutexReleaser(mutex);
+                    _nextAcerMutexLookupTicks = now + 2000;
+                    if (!Mutex.TryOpenExisting($"Global\\ECHIDFeatureVID_{AcerVendorId:X4}&PID_{ProductId:X4}", out _acerMutex))
+                        _acerMutex = null;
                 }
             }
+            if (_acerMutex is null) return true;
+            try
+            {
+                if (_acerMutex.WaitOne(500))
+                {
+                    releaser = _acerMutexReleaser ??= new AcerMutexReleaser(_acerMutex);
+                    return true;
+                }
+                LastError = "Acer USB lighting mutex busy.";
+                return false;
+            }
+            catch (AbandonedMutexException)
+            {
+                releaser = _acerMutexReleaser ??= new AcerMutexReleaser(_acerMutex);
+                return true;
+            }
+            catch (ObjectDisposedException)
+            {
+                _acerMutex = null;
+                _acerMutexReleaser = null;
+                return true;
+            }
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { }
-        mutex?.Dispose();
-        return null;
+        catch (UnauthorizedAccessException)
+        {
+            _acerMutexInaccessible = true;
+            _acerMutex?.Dispose();
+            _acerMutex = null;
+            _acerMutexReleaser = null;
+            return true;
+        }
+        catch (WaitHandleCannotBeOpenedException)
+        {
+            _acerMutex?.Dispose();
+            _acerMutex = null;
+            _acerMutexReleaser = null;
+            return true;
+        }
     }
 
     private sealed class AcerMutexReleaser(Mutex mutex) : IDisposable
@@ -193,8 +266,7 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         public void Dispose()
         {
             try { mutex.ReleaseMutex(); }
-            catch (ApplicationException) { }
-            finally { mutex.Dispose(); }
+            catch (Exception ex) when (ex is ApplicationException or ObjectDisposedException) { }
         }
     }
 
@@ -223,6 +295,8 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _acerMutex?.Dispose();
+            _acerMutex = null;
             _handle.Dispose();
         }
     }

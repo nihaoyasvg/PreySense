@@ -90,11 +90,54 @@ namespace PreySense.Core.Configuration
         public PreySenseConfig GetCurrent()
         {
             lock (_gate)
-            {
-                var clone = Clone(_currentConfig);
-                HydrateCredentials(clone);
-                return clone;
-            }
+                return CloneWithCredentials();
+        }
+
+        public BatteryConfig GetBatterySettings()
+        {
+            lock (_gate)
+                return _currentConfig.Battery.Clone();
+        }
+
+        public GeneralConfig GetGeneralSettings()
+        {
+            lock (_gate)
+                return _currentConfig.General.Clone();
+        }
+
+        public LightingConfig GetLightingSettings()
+        {
+            lock (_gate)
+                return _currentConfig.Lighting.Clone();
+        }
+
+        public TuningConfig GetTuningSettings()
+        {
+            lock (_gate)
+                return _currentConfig.Tuning.Clone();
+        }
+
+        public OverlayConfig GetOverlaySettings()
+        {
+            lock (_gate)
+                return _currentConfig.Overlay.Clone();
+        }
+
+        public IReadOnlyList<Mode.GameProfile> GetGameProfiles()
+        {
+            lock (_gate)
+                return _currentConfig.Games.Profiles.Select(profile => profile.Copy()).ToArray();
+        }
+
+        /// <summary>Only the resolver settings, without cloning the game library for each visible card.</summary>
+        public GamesConfig GetArtworkSettings()
+        {
+            lock (_gate)
+                return new GamesConfig
+                {
+                    ArtworkCacheEnabled = _currentConfig.Games.ArtworkCacheEnabled,
+                    SteamGridDbApiKey = ReadCredential(_currentConfig.Games.SteamGridDbApiKeyProtected)
+                };
         }
 
         internal JsonElement? GetAdvancedCpuTuning()
@@ -116,8 +159,11 @@ namespace PreySense.Core.Configuration
             lock (_gate)
             {
                 ThrowIfDisposed();
+                long nextRevision = _revision + 1;
                 _currentConfig = LoadOrInitialize();
-                _revision++;
+                CancelCoalesceLocked();
+                _persistPending = false;
+                _revision = nextRevision;
                 _persistedRevision = _revision;
                 return CloneWithCredentials();
             }
@@ -136,8 +182,7 @@ namespace PreySense.Core.Configuration
                 snapshot.SchemaVersion = PreySenseConfig.CurrentSchemaVersion;
                 Validate(snapshot);
                 ExtractCredentials(snapshot);
-                var owned = Clone(snapshot);
-                return PersistLocked(owned, origin: "Save", raiseAccepted: true);
+                return PersistLocked(snapshot, origin: "Save", raiseAccepted: true);
             }
         }
 
@@ -167,8 +212,7 @@ namespace PreySense.Core.Configuration
                 if (_shuttingDown)
                     throw new InvalidOperationException("Configuration is shutting down.");
 
-                var draft = Clone(_currentConfig);
-                HydrateCredentials(draft);
+                var draft = CloneWithCredentials();
                 mutator(draft);
                 // Own a fresh clone so callers cannot mutate the live snapshot via the mutator argument.
                 var owned = Clone(draft);
@@ -497,6 +541,12 @@ namespace PreySense.Core.Configuration
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("Configuration root must be a JSON object.");
 
+                // Deserialization is case-insensitive. Do not accept a second version
+                // that contradicts the one used for the compatibility check.
+                if (document.RootElement.EnumerateObject().Count(p =>
+                        p.Name.Equals(nameof(PreySenseConfig.SchemaVersion), StringComparison.OrdinalIgnoreCase)) > 1)
+                    throw new InvalidDataException("Duplicate SchemaVersion. The file was not modified.");
+
                 int schemaVersion = 0;
                 if (document.RootElement.TryGetProperty(nameof(PreySenseConfig.SchemaVersion), out var version)
                     && version.TryGetInt32(out int parsed))
@@ -572,11 +622,17 @@ namespace PreySense.Core.Configuration
             loaded.Tuning.FactoryDefaults ??= new();
             if (loaded.Tuning.AdapterPowerPresetVersion < 1)
             {
-                if (loaded.Tuning.AdapterPowerLimitWatts == 330)
+                // Fresh v3.4.6.6 configurations could save an explicit confirmation before
+                // the first reload initialized the preset version. Older presets lack it.
+                if (loaded.Tuning.AdapterPowerLimitWatts == 330 && loaded.Tuning.AdapterPowerLimitConfirmedWatts != 330)
                     loaded.Tuning.AdapterPowerLimitWatts = null;
                 loaded.Tuning.AdapterPowerPresetVersion = 1;
             }
             loaded.Fans ??= new FanConfig();
+            // Migrate saved Software Custom decrease delay to 0; 4.5 s falling EMA handles deceleration.
+            loaded.Fans.DecreaseDelaySeconds = 0;
+            if (!Enum.IsDefined((Mode.SoftwareFanResponseMode)loaded.Fans.SoftwareResponseMode))
+                loaded.Fans.SoftwareResponseMode = (int)Mode.SoftwareFanResponseMode.Balanced;
             NormalizeFanMode(loaded.Fans.Quiet);
             NormalizeFanMode(loaded.Fans.Eco);
             NormalizeFanMode(loaded.Fans.Balanced);
@@ -644,9 +700,8 @@ namespace PreySense.Core.Configuration
                     _persistPending = false;
                     if (_revision == 0) _revision = 1;
                     _persistedRevision = _revision;
-                    if (raiseAccepted)
-                        RaiseChangedLocked(ConfigurationPersistKind.AcceptedInMemory, origin);
-                    RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin);
+                    RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin,
+                        acceptedAt: raiseAccepted ? _persistedRevision : null);
                     return ConfigurationPersistResult.Ok(_revision, _persistedRevision, skipped: true);
                 }
 
@@ -658,13 +713,10 @@ namespace PreySense.Core.Configuration
                 _persistedJson = json;
                 RecordPersistedFileMetadata();
                 _persistPending = false;
-                if (raiseAccepted)
-                {
-                    _revision++;
-                    RaiseChangedLocked(ConfigurationPersistKind.AcceptedInMemory, origin);
-                }
+                long? acceptedAt = raiseAccepted ? _persistedRevision : null;
+                if (raiseAccepted) _revision++;
                 _persistedRevision = _revision;
-                RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin);
+                RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin, acceptedAt: acceptedAt);
                 return ConfigurationPersistResult.Ok(_revision, _persistedRevision);
             }
             catch (Exception ex)
@@ -787,39 +839,40 @@ namespace PreySense.Core.Configuration
 
         private PreySenseConfig CloneWithCredentials()
         {
-            var clone = Clone(_currentConfig);
+            // Reads and change notifications start from an already validated, owned
+            // snapshot. Keep the JSON boundary for caller-supplied mutations and saves.
+            var clone = _currentConfig.Clone();
             HydrateCredentials(clone);
             return clone;
         }
 
-        private void HydrateCredentials(PreySenseConfig config)
+        private void HydrateCredentials(PreySenseConfig config) =>
+            config.Games.SteamGridDbApiKey = ReadCredential(config.Games.SteamGridDbApiKeyProtected);
+
+        private string? ReadCredential(string? protectedValue)
         {
-            config.Games.SteamGridDbApiKey = null;
-            string? protectedValue = config.Games.SteamGridDbApiKeyProtected;
             if (string.IsNullOrWhiteSpace(protectedValue))
             {
                 _cachedProtectedKey = null;
                 _cachedPlaintextKey = null;
-                return;
+                return null;
             }
 
             if (string.Equals(_cachedProtectedKey, protectedValue, StringComparison.Ordinal))
-            {
-                config.Games.SteamGridDbApiKey = _cachedPlaintextKey;
-                return;
-            }
+                return _cachedPlaintextKey;
 
             try
             {
                 string plain = DpapiStringProtector.UnprotectFromBase64(protectedValue);
                 _cachedProtectedKey = protectedValue;
                 _cachedPlaintextKey = plain;
-                config.Games.SteamGridDbApiKey = plain;
+                return plain;
             }
             catch (Exception ex)
             {
                 AppLogger.Error($"Credential hydrate failed: {ex.Message}");
                 // Leave plaintext null; keep Protected so the blob is not wiped on decrypt failure.
+                return null;
             }
         }
 
@@ -897,18 +950,23 @@ namespace PreySense.Core.Configuration
         private long _nextNotification;
         private long _lastNotification;
 
-        private void RaiseChangedLocked(ConfigurationPersistKind kind, string? origin, Exception? error = null)
+        private void RaiseChangedLocked(ConfigurationPersistKind kind, string? origin, Exception? error = null,
+            long? acceptedAt = null)
         {
-            var args = new ConfigurationChangeEventArgs
+            if (ConfigurationChanged is null) return;
+            ConfigurationChangeEventArgs Snapshot(ConfigurationPersistKind change, long persistedRevision) => new()
             {
                 Revision = _revision,
-                PersistedRevision = _persistedRevision,
-                Kind = kind,
+                PersistedRevision = persistedRevision,
+                Kind = change,
                 Snapshot = CloneWithCredentials(),
                 Origin = origin,
                 Error = error
             };
-            // Raise outside the lock to avoid reentrancy deadlocks.
+            // Queue a durable update as one work item. Separate workers can deliver Persisted
+            // first, causing the stale-notification guard to discard AcceptedInMemory.
+            var accepted = acceptedAt is long previous ? Snapshot(ConfigurationPersistKind.AcceptedInMemory, previous) : null;
+            var args = Snapshot(kind, _persistedRevision);
             long notification = ++_nextNotification;
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -916,10 +974,16 @@ namespace PreySense.Core.Configuration
                 {
                     if (notification <= _lastNotification) return;
                     _lastNotification = notification;
-                    try { ConfigurationChanged?.Invoke(this, args); }
-                    catch (Exception ex) { AppLogger.Error($"ConfigurationChanged handler failed: {ex}"); }
+                    if (accepted is not null) Notify(accepted);
+                    Notify(args);
                 }
             });
+
+            void Notify(ConfigurationChangeEventArgs change)
+            {
+                try { ConfigurationChanged?.Invoke(this, change); }
+                catch (Exception ex) { AppLogger.Error($"ConfigurationChanged handler failed: {ex}"); }
+            }
         }
 
         private void ThrowIfDisposed()

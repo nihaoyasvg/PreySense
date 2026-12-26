@@ -24,6 +24,100 @@ public class ConfigurationPersistenceHardeningTests
     }
 
     [TestMethod]
+    public void ReadSnapshots_PreserveValuesAndIsolateNestedCollections()
+    {
+        using var service = new ConfigurationService(_path);
+        service.Update(c =>
+        {
+            c.General.Language = "fr-FR";
+            c.Games.Profiles.Add(new() { DisplayName = "Sample", ExecutablePath = @"D:\Game.exe", RuntimeExecutables = ["game.exe"] });
+            c.Lighting.Keyboard.ZoneBrightness = [10, 20, 30, 40];
+            c.Lighting.Keyboard.PaintedKeys = new() { ["A"] = "#112233", ["a"] = "#445566" };
+            c.Lighting.Devices["test"] = new() { LedColors = new() { [0] = "#123456" } };
+            c.Tuning.Performance.GpuPowerCapWatts = 150;
+            c.Tuning.Turbo.AdditionalSettings = new() { ["Extra"] = JsonSerializer.SerializeToElement(17) };
+            c.Fans.Quiet.UnifiedNativePoints = [new() { TempC = 60, BoostPercent = 50 }];
+        });
+        var snapshot = service.GetCurrent();
+        var persisted = JsonSerializer.Deserialize<PreySenseConfig>(File.ReadAllText(_path))!;
+        var expected = JsonSerializer.Serialize(persisted);
+        Assert.AreEqual(expected, JsonSerializer.Serialize(snapshot));
+        Assert.AreEqual("fr-FR", service.GetGeneralSettings().Language);
+        Assert.AreEqual(150, service.GetTuningSettings().Performance.GpuPowerCapWatts);
+        Assert.HasCount(2, service.GetLightingSettings().Keyboard.PaintedKeys!);
+        service.GetGeneralSettings().Language = "de-DE";
+        service.GetBatterySettings().CalibrationInProgress = !snapshot.Battery.CalibrationInProgress;
+        service.GetTuningSettings().Performance.GpuPowerCapWatts = 110;
+        service.GetTuningSettings().Turbo.AdditionalSettings!.Clear();
+        service.GetLightingSettings().Keyboard.ZoneBrightness![0] = 100;
+        service.GetLightingSettings().Devices["test"].LedColors.Clear();
+        service.GetOverlaySettings().Slots.Clear();
+        service.GetGameProfiles()[0].RuntimeExecutables.Clear();
+        snapshot.Games.Profiles[0].RuntimeExecutables.Clear();
+        snapshot.Lighting.Keyboard.PaintedKeys!.Clear();
+        snapshot.Fans.Quiet.UnifiedNativePoints![0].TempC = 85;
+        snapshot.Overlay.Slots.Clear();
+        Assert.AreEqual(expected, JsonSerializer.Serialize(service.GetCurrent()));
+    }
+
+    [TestMethod]
+    [DataRow(330, 330)]
+    [DataRow(230, null)]
+    [DataRow(null, null)]
+    public void FirstLaunch_OnlyKeepsExplicitlyConfirmed330WAfterRestart(int? confirmed, int? expected)
+    {
+        using (var service = new ConfigurationService(_path))
+        {
+            service.Update(c =>
+            {
+                c.Tuning.AdapterPowerLimitWatts = 330;
+                c.Tuning.AdapterPowerLimitConfirmedWatts = confirmed;
+            });
+        }
+        using var reopened = new ConfigurationService(_path);
+        var tuning = reopened.GetCurrent().Tuning;
+        Assert.AreEqual(expected, tuning.AdapterPowerLimitWatts);
+        Assert.AreEqual(1, tuning.AdapterPowerPresetVersion);
+        Assert.AreEqual(confirmed, tuning.AdapterPowerLimitConfirmedWatts);
+    }
+
+    [TestMethod]
+    public void Reload_WithPendingEdit_DoesNotRecreateDeletedConfiguration()
+    {
+        using var service = new ConfigurationService(_path, coalesceDelay: TimeSpan.FromSeconds(30));
+        service.Update(c => c.General.Language = "es-ES");
+        service.ScheduleUpdate(c => c.General.Language = "fr-FR");
+        File.Delete(_path);
+        Assert.AreEqual("en-US", service.Reload().General.Language);
+        Assert.IsTrue(service.Flush().SkippedUnchanged);
+        Assert.IsFalse(File.Exists(_path));
+    }
+
+    [TestMethod]
+    public void AmbiguousSchemaVersion_IsRejectedWithoutRewritingFile()
+    {
+        const string json = """{"SchemaVersion":4,"schemaVersion":5,"futureSetting":true}""";
+        File.WriteAllText(_path, json);
+        Assert.Throws<InvalidOperationException>(() => new ConfigurationService(_path));
+        Assert.AreEqual(json, File.ReadAllText(_path));
+    }
+
+    [TestMethod]
+    public void ArtworkSettings_TrackCredentialChangesWithoutIncludingProfilesOrProtectedData()
+    {
+        using var service = new ConfigurationService(_path);
+        service.Update(c => c.Games.Profiles.Add(new() { DisplayName = "Fixture" }));
+        service.SetSteamGridDbApiKey("fixture-key");
+        var artwork = service.GetArtworkSettings();
+        Assert.AreEqual("fixture-key", artwork.SteamGridDbApiKey);
+        Assert.IsNull(artwork.SteamGridDbApiKeyProtected);
+        Assert.IsEmpty(artwork.Profiles);
+        service.SetSteamGridDbApiKey(null);
+        Assert.IsNull(service.GetArtworkSettings().SteamGridDbApiKey);
+        Assert.HasCount(1, service.GetCurrent().Games.Profiles);
+    }
+
+    [TestMethod]
     public void ScheduleUpdate_CoalescesThenFlushPersists()
     {
         var service = new ConfigurationService(_path, coalesceDelay: TimeSpan.FromMilliseconds(50));
@@ -97,21 +191,30 @@ public class ConfigurationPersistenceHardeningTests
     }
 
     [TestMethod]
-    public void ConfigurationChanged_FiresForAcceptAndPersist()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ConfigurationChanged_FiresForAcceptAndPersist(bool unchanged)
     {
-        var service = new ConfigurationService(_path);
-        int accepted = 0, persisted = 0;
+        using var service = new ConfigurationService(_path);
+        service.Update(c => c.Overlay.ScalePercent = 100);
+        long previous = service.PersistedRevision;
+        var changes = new List<ConfigurationChangeEventArgs>();
+        var persisted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.ConfigurationChanged += (_, e) =>
         {
-            if (e.Kind == ConfigurationPersistKind.AcceptedInMemory) Interlocked.Increment(ref accepted);
-            if (e.Kind == ConfigurationPersistKind.Persisted) Interlocked.Increment(ref persisted);
+            changes.Add(e);
+            if (e.Kind == ConfigurationPersistKind.Persisted) persisted.SetResult();
         };
-        service.Update(c => c.Overlay.ScalePercent = 110);
-        var start = DateTime.UtcNow;
-        while (DateTime.UtcNow - start < TimeSpan.FromSeconds(2) && (accepted < 1 || persisted < 1))
-            Thread.Sleep(20);
-        Assert.IsGreaterThanOrEqualTo(1, accepted);
-        Assert.IsGreaterThanOrEqualTo(1, persisted);
+        service.Update(c => c.Overlay.ScalePercent = unchanged ? 100 : 110);
+        await persisted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.HasCount(2, changes);
+        Assert.AreEqual(ConfigurationPersistKind.AcceptedInMemory, changes[0].Kind);
+        Assert.AreEqual(ConfigurationPersistKind.Persisted, changes[1].Kind);
+        Assert.AreEqual(previous, changes[0].PersistedRevision);
+        Assert.AreEqual(service.Revision, changes[0].Revision);
+        Assert.AreEqual(service.Revision, changes[1].PersistedRevision);
+        Assert.AreNotSame(changes[0].Snapshot, changes[1].Snapshot);
     }
 
     [TestMethod]

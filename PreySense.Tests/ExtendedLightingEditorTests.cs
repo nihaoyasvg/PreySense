@@ -64,6 +64,8 @@ public class ExtendedLightingEditorTests
             });
             await startup.WaitAsync(TimeSpan.FromSeconds(5));
 
+            Assert.AreEqual(1, hardware.WriteIds.Count(id => id == hotkey));
+            Assert.AreEqual(1, hardware.WriteIds.Count(id => id == "named-keyboard"));
             Assert.AreEqual(sync ? "#224466" : "#112233", hardware.DeviceWrites[hotkey].ColorHex);
             Assert.AreEqual(sync ? 50 : 25, hardware.DeviceWrites[hotkey].Brightness);
             if (sync)
@@ -80,8 +82,11 @@ public class ExtendedLightingEditorTests
 
                 ((IHardwareService)hardware).SetCoverLogoLighting(1, Color.Black, 0, 1);
                 Task wakeRestore = Task.CompletedTask;
+                hardware.WriteIds.Clear();
                 WpfTestApplication.Invoke(() => wakeRestore = vm!.ApplySavedLightingAsync());
                 await wakeRestore.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.AreEqual(1, hardware.WriteIds.Count(id => id == hotkey));
+                Assert.AreEqual(1, hardware.WriteIds.Count(id => id == "named-keyboard"));
                 Assert.AreEqual(ColorTranslator.FromHtml("#224466"), hardware.CoverColor);
                 Assert.AreEqual("#224466", hardware.DeviceWrites[hotkey].ColorHex);
             }
@@ -318,8 +323,7 @@ public class ExtendedLightingEditorTests
         {
             store.Update(config => config.Lighting.Devices[id] = new() { Mode = -1, ColorHex = "#123456" });
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var restore = (Task)typeof(MainViewModel).GetMethod("RestoreExtendedLightingAfterAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(vm, [ready.Task])!;
+            var restore = vm.RestoreExtendedLightingAfterAsync(ready.Task);
             Assert.IsFalse(hardware.Entered.IsSet, "Device restoration must wait for the primary keyboard operation.");
             ready.SetResult();
             await restore.WaitAsync(TimeSpan.FromSeconds(3));
@@ -330,6 +334,28 @@ public class ExtendedLightingEditorTests
             store.Update(config => config.Lighting.Devices[id].Mode = ModeKeyLighting.FollowOperatingMode);
             vm.ReapplyExtendedModeLighting();
             Assert.AreEqual(expectedWrite, hardware.Entered.IsSet, "Mode-change restoration must use the same authoritative profile as startup.");
+        }
+        finally { store.Update(config => config.Lighting.Devices.Remove(id)); }
+    }
+
+    [TestMethod]
+    public void PerKeyApplyUsesTheModeSavedByTheEditorDuringDiscovery()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        var store = ConfigurationService.Instance;
+        var keys = Enumerable.Range('A', 26).Select((c, i) => new LightingLedInfo(i, ((char)c).ToString())).ToArray();
+        var hardware = new FakeLightingHardware
+        {
+            Devices = [new(id, "Keyboard", "Keyboard", keys, [new(3, "Snake"), new(4, "Wave")], "Test")],
+            OnDiscover = () => store.Update(config => config.Lighting.Devices[id].Mode = 4)
+        };
+        hardware.Release.Set();
+        var vm = Create(hardware);
+        try
+        {
+            store.Update(config => config.Lighting.Devices[id] = new() { Mode = 3 });
+            vm.ApplyLightingRequest(new(new() { Enabled = true, EffectTag = "HW:4" }, new(), MainViewModel.LightingWork.Keyboard));
+            Assert.AreEqual(4, hardware.Applied!.Mode);
         }
         finally { store.Update(config => config.Lighting.Devices.Remove(id)); }
     }
@@ -358,8 +384,7 @@ public class ExtendedLightingEditorTests
         {
             store.Update(config => config.Lighting.Devices[id] = new() { Mode = 0, ColorHex = "#112233" });
             vm.SelectedLightingDevice = device;
-            restore = (Task)typeof(MainViewModel).GetMethod("RestoreExtendedLightingAfterAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(vm, [Task.CompletedTask])!;
+            restore = vm.RestoreExtendedLightingAfterAsync(Task.CompletedTask);
             Assert.IsTrue(discovering.Wait(TimeSpan.FromSeconds(3)));
             vm.DeviceLightingColorHex = "#ABCDEF";
             Assert.IsTrue(vm.ApplySelectedLightingDeviceAsync().Wait(TimeSpan.FromSeconds(3)));
@@ -414,8 +439,7 @@ public class ExtendedLightingEditorTests
         {
             store.Update(config => config.Lighting.Devices[id] = new() { Mode = -1, ColorHex = "#123456" });
             Task keyboard = keyboardStartupFails ? Task.FromException(new IOException("Simulated keyboard startup failure")) : Task.CompletedTask;
-            var restore = (Task)typeof(MainViewModel).GetMethod("RestoreExtendedLightingAfterAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(vm, [keyboard])!;
+            var restore = vm.RestoreExtendedLightingAfterAsync(keyboard);
             await restore.WaitAsync(TimeSpan.FromSeconds(3));
             Assert.IsFalse(hardware.Entered.IsSet);
             Assert.AreEqual("#123456", store.GetCurrent().Lighting.Devices[id].ColorHex);
@@ -545,6 +569,7 @@ public class ExtendedLightingEditorTests
         public int? TimeoutAfterDeviceWrite { get; private set; }
         public DeviceLightingConfig? Applied { get; private set; }
         public Dictionary<string, DeviceLightingConfig> DeviceWrites { get; } = new();
+        public List<string> WriteIds { get; } = [];
         public Color CoverColor { get; private set; }
         public IReadOnlyList<LightingDeviceInfo> Devices { get; init; } = [];
         public Action? OnDiscover { get; init; }
@@ -559,6 +584,7 @@ public class ExtendedLightingEditorTests
             if (!Release.Wait(TimeSpan.FromSeconds(3))) throw new TimeoutException();
             if (Fail) throw new IOException("Simulated failure");
             Applied = settings;
+            WriteIds.Add(deviceId);
             DeviceWrites[deviceId] = settings;
         }
         void IHardwareService.SetCoverLogoLighting(int mode, Color color, byte brightness, byte speed, bool enabled) =>

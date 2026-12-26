@@ -67,6 +67,7 @@ namespace PreySense.Helpers
                 _cachedPrimaryGpuName = null;
                 _hasCachedPrimaryGpuName = false;
                 _cachedPanelGpuName = null;
+                _hasCachedPanelGpuName = false;
                 _displayTopologyRevision++;
             }
         }
@@ -74,15 +75,19 @@ namespace PreySense.Helpers
         /// <summary>Windows' active primary-display adapter; this does not open a vendor GPU client.</summary>
         public static string? GetPrimaryDisplayGpuName()
         {
+            int revision;
             lock (PrimaryGpuNameGate)
             {
                 if (_hasCachedPrimaryGpuName)
                     return _cachedPrimaryGpuName;
+                revision = _displayTopologyRevision;
             }
 
             string? name = QueryPrimaryDisplayGpuName();
             lock (PrimaryGpuNameGate)
             {
+                if (revision != _displayTopologyRevision)
+                    return name;
                 _cachedPrimaryGpuName = name;
                 _hasCachedPrimaryGpuName = true;
                 return _cachedPrimaryGpuName;
@@ -282,11 +287,14 @@ namespace PreySense.Helpers
 
         private static System.Collections.Generic.List<int> GetSupportedRefreshRatesForDevice(string devName)
         {
+            DEVMODE current = new() { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
+            return EnumDisplaySettings(devName, -1, ref current) ? GetSupportedRefreshRatesForDevice(devName, current) : [];
+        }
+
+        private static System.Collections.Generic.List<int> GetSupportedRefreshRatesForDevice(string devName, DEVMODE current)
+        {
             var rates = new System.Collections.Generic.List<int>();
             DEVMODE dm = new() { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
-            DEVMODE current = dm;
-            if (!EnumDisplaySettings(devName, -1, ref current))
-                return rates;
             if (current.dmDisplayFrequency > 1)
                 rates.Add(current.dmDisplayFrequency);
             int modeNum = 0;

@@ -231,7 +231,7 @@ namespace PreySense.Frontend.Views
 
         private void SettingsLanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_syncingPreferences) return;
+            if (_syncingPreferences || Services.LocalizationService.IsRefreshingUi) return;
             if (SettingsLanguageSelector.SelectedItem is ComboBoxItem { Tag: string language })
             {
                 Services.LocalizationService.SetLanguage(language);

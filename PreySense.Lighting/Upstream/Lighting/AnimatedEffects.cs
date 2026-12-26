@@ -21,7 +21,7 @@ public sealed class GradientEffect : IEffect
         foreach (int cell in KeyGeometry.Cells)
         {
             double u = KeyGeometry.U(cell);
-            frame[cell] = ctx.Settings.AutoColor ? Rgb.FromHsv(u * 300) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, u);
+            frame[cell] = ctx.Settings.AutoColor ? Rgb.FromHsv(u * 300) : ctx.Palette(u);
         }
     }
 }
@@ -41,7 +41,7 @@ public sealed class ColorWaveEffect : IEffect
             double t = 0.5 + 0.5 * Math.Sin((u * 2 - ctx.Time * 0.6) * 2 * Math.PI);
             frame[cell] = ctx.Settings.AutoColor
                 ? Rgb.FromHsv(u * 360 - ctx.Time * 90)
-                : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, t);
+                : ctx.Palette(t);
         }
     }
 }
@@ -166,7 +166,7 @@ public sealed class AuroraEffect : IEffect
             double glow = 0.25 + 0.75 * EffectMath.Noise(x * 0.4 - ctx.Time * 0.5, y * 0.5 + 17);
             var color = ctx.Settings.AutoColor
                 ? Rgb.FromHsv(120 + mix * 200)
-                : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, mix);
+                : ctx.Palette(mix);
             frame[cell] = color.Scale(glow);
         }
     }
@@ -280,7 +280,7 @@ public sealed class MatrixEffect : RainEffect
 
     protected override Rgb DropColor(in EffectContext ctx, double hue, double along)
     {
-        var body = ctx.Settings.AutoColor ? Rgb.FromHsv(hue) : new Rgb(0, 255, 70);
+        var body = ctx.Settings.AutoColor ? Rgb.FromHsv(hue) : ctx.Settings.Color;
         return along < 0.15 ? Rgb.Lerp(Rgb.White, body, along / 0.15) : body;
     }
 }
@@ -306,8 +306,8 @@ public sealed class SnowEffect : IEffect
         for (int i = 0; i < flakes.Count; i++) { var f = flakes[i]; flakes[i] = (f.X, f.Y + f.Speed * dt, f.Speed, f.Phase); }
         flakes.RemoveAll(f => f.Y > KeyGeometry.Height + 0.5);
 
-        var flake = ctx.Settings.AutoColor ? Rgb.White : Rgb.Lerp(Rgb.White, ctx.Settings.Color, 0.25);
-        var sky = new Rgb(0, 20, 45);
+        var flake = ctx.Settings.AutoColor ? Rgb.FromHsv(ctx.Time * 60 + 200) : Rgb.Lerp(Rgb.White, ctx.Settings.Color, 0.45);
+        var sky = ctx.Settings.AutoColor ? new Rgb(0, 20, 45) : ctx.Settings.Color2.Scale(0.15);
         foreach (int cell in KeyGeometry.Cells)
         {
             var color = sky;

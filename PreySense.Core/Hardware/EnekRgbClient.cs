@@ -59,9 +59,9 @@ namespace PreySense
         private bool _handlesShared;
         private IReadOnlySet<byte>? _keyboardTargets;
         private IReadOnlySet<byte>? _logoTargets;
-        private bool _isDisposed;
+        private volatile bool _isDisposed;
         private long _nextEnumerateTicks;
-        private bool _forceEnumerate;
+        private volatile bool _forceEnumerate;
         private bool _loggedMissing;
         private static readonly long EnumerateBackoffTicks = Stopwatch.Frequency; // 1s
 
@@ -84,7 +84,7 @@ namespace PreySense
                 lock (_lock)
                 {
                     if (_isDisposed) return false;
-                    return EnsureDeviceOpen() && HasValidHandle(_keyboardHandle);
+                    return EnsureDeviceOpen(requireKeyboard: true) && HasValidHandle(_keyboardHandle);
                 }
             }
         }
@@ -96,7 +96,7 @@ namespace PreySense
                 lock (_lock)
                 {
                     if (_isDisposed) return false;
-                    return EnsureDeviceOpen() && HasValidHandle(_logoHandle);
+                    return EnsureDeviceOpen(requireLogo: true) && HasValidHandle(_logoHandle);
                 }
             }
         }
@@ -109,12 +109,9 @@ namespace PreySense
 
         private void OnHidArrived()
         {
-            lock (_lock)
-            {
-                if (_isDisposed) return;
-                _forceEnumerate = true;
-                _nextEnumerateTicks = 0;
-            }
+            if (_isDisposed) return;
+            _forceEnumerate = true;
+            System.Threading.Interlocked.Exchange(ref _nextEnumerateTicks, 0);
         }
 
         #region Device Connection Management
@@ -150,15 +147,17 @@ namespace PreySense
             return null;
         }
 
-        private bool EnsureDeviceOpen()
+        private bool EnsureDeviceOpen(bool requireKeyboard = false, bool requireLogo = false)
         {
             if (_isDisposed) return false;
-            if (HasValidHandle(_keyboardHandle) || HasValidHandle(_logoHandle))
+            bool needKb = !HasValidHandle(_keyboardHandle) && (requireKeyboard || (!requireLogo && !HasValidHandle(_logoHandle)));
+            bool needLogo = !HasValidHandle(_logoHandle) && (requireLogo || (!requireKeyboard && !HasValidHandle(_keyboardHandle)));
+            if (!needKb && !needLogo)
                 return true;
 
             long now = Stopwatch.GetTimestamp();
             if (!_forceEnumerate && now < _nextEnumerateTicks)
-                return false;
+                return HasValidHandle(_keyboardHandle) || HasValidHandle(_logoHandle);
             _forceEnumerate = false;
 
             try
@@ -167,12 +166,12 @@ namespace PreySense
                 if (!selection.HasAny)
                 {
                     _nextEnumerateTicks = now + EnumerateBackoffTicks;
-                    if (!_loggedMissing)
+                    if (!_loggedMissing && !HasValidHandle(_keyboardHandle) && !HasValidHandle(_logoHandle))
                     {
                         _loggedMissing = true;
                         AppLogger.Log("EnekRgbClient: no compatible ENEK5130 FF5A/0xA4 keyboard/logo HID collection detected.");
                     }
-                    return false;
+                    return HasValidHandle(_keyboardHandle) || HasValidHandle(_logoHandle);
                 }
 
                 SafeFileHandle? kbHandle = null;
@@ -180,7 +179,8 @@ namespace PreySense
                 bool shared = false;
                 int lastError = 0;
 
-                if (selection.Keyboard is not null &&
+                if (!HasValidHandle(_keyboardHandle) && !HasValidHandle(_logoHandle) &&
+                    selection.Keyboard is not null &&
                     selection.CoverLogo is not null &&
                     string.Equals(selection.Keyboard.Path, selection.CoverLogo.Path, StringComparison.OrdinalIgnoreCase))
                 {
@@ -190,31 +190,41 @@ namespace PreySense
                 }
                 else
                 {
-                    if (selection.Keyboard is not null)
+                    if (!HasValidHandle(_keyboardHandle) && selection.Keyboard is not null)
                         kbHandle = OpenHidPath(selection.Keyboard.Path, out lastError);
-                    if (selection.CoverLogo is not null)
+                    if (!HasValidHandle(_logoHandle) && selection.CoverLogo is not null)
                         logoHandle = OpenHidPath(selection.CoverLogo.Path, out lastError);
                 }
 
                 if (HasValidHandle(kbHandle) || HasValidHandle(logoHandle))
                 {
-                    _keyboardHandle = kbHandle;
-                    _logoHandle = logoHandle;
-                    _handlesShared = shared;
-                    _keyboardTargets = selection.Keyboard?.AdvertisedTargets;
-                    _logoTargets = selection.CoverLogo?.AdvertisedTargets;
+                    if (HasValidHandle(kbHandle))
+                    {
+                        _keyboardHandle = kbHandle;
+                        _keyboardTargets = selection.Keyboard?.AdvertisedTargets;
+                    }
+                    if (HasValidHandle(logoHandle))
+                    {
+                        _logoHandle = logoHandle;
+                        _logoTargets = selection.CoverLogo?.AdvertisedTargets;
+                    }
+                    _handlesShared = shared || ReferenceEquals(_keyboardHandle, _logoHandle);
                     _loggedMissing = false;
                     _nextEnumerateTicks = 0;
-                    AppLogger.Log($"EnekRgbClient: connected to ENEK5130 HID lighting collection(s) (UsagePage=0x{ExpectedUsagePage:X4}, FeatLen={ExpectedReportLength}, Keyboard={HasValidHandle(kbHandle)}, Logo={HasValidHandle(logoHandle)}, Shared={shared}).");
+                    AppLogger.Log($"EnekRgbClient: connected to ENEK5130 HID lighting collection(s) (UsagePage=0x{ExpectedUsagePage:X4}, FeatLen={ExpectedReportLength}, Keyboard={HasValidHandle(_keyboardHandle)}, Logo={HasValidHandle(_logoHandle)}, Shared={_handlesShared}).");
                     return true;
                 }
 
                 _nextEnumerateTicks = now + EnumerateBackoffTicks;
+                if (HasValidHandle(_keyboardHandle) || HasValidHandle(_logoHandle))
+                    return true;
                 AppLogger.Log($"EnekRgbClient: failed to open ENEK5130 handle (Win32 error {lastError}).");
             }
             catch (Exception ex)
             {
                 _nextEnumerateTicks = now + EnumerateBackoffTicks;
+                if (HasValidHandle(_keyboardHandle) || HasValidHandle(_logoHandle))
+                    return true;
                 AppLogger.Log($"EnekRgbClient.EnsureDeviceOpen error: {ex.Message}");
             }
 
@@ -255,6 +265,16 @@ namespace PreySense
             _nextEnumerateTicks = 0;
         }
 
+        /// <summary>Closes cached HID handles under the transport gate so the next write reopens fresh handles (e.g., after sleep/resume).</summary>
+        public void ForceReconnect()
+        {
+            lock (_lock)
+            {
+                if (_isDisposed) return;
+                CloseHandle();
+            }
+        }
+
         #endregion
 
         #region Public RGB Operations
@@ -268,7 +288,7 @@ namespace PreySense
 
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
+                if (!EnsureDeviceOpen(requireKeyboard: true) || !HasValidHandle(_keyboardHandle)) return false;
 
                 byte b = Math.Clamp(brightness, (byte)0, (byte)100);
                 if (b == 0)
@@ -281,14 +301,13 @@ namespace PreySense
                 if (uniform)
                     return SendStaticZone(b, (byte)first, (byte)(first >> 8), (byte)(first >> 16), 0x0F);
 
-                bool succeeded = true;
                 for (int i = 0; i < 4; i++)
                 {
                     uint c = packedColors[i];
                     if (!SendStaticZone(b, (byte)c, (byte)(c >> 8), (byte)(c >> 16), ZoneMasks[i]))
-                        succeeded = false;
+                        return false;
                 }
-                return succeeded;
+                return true;
             }
         }
 
@@ -301,7 +320,7 @@ namespace PreySense
 
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
+                if (!EnsureDeviceOpen(requireKeyboard: true) || !HasValidHandle(_keyboardHandle)) return false;
 
                 byte b = Math.Clamp(brightness, (byte)0, (byte)100);
 
@@ -315,8 +334,13 @@ namespace PreySense
             }
         }
 
-        private bool SendStaticZone(byte brightness, byte r, byte g, byte b, byte mask) =>
-            SendFeatureReport(EffectStatic, brightness, 0, 0, r, g, b, mask);
+        private bool SendStaticZone(byte brightness, byte r, byte g, byte b, byte mask)
+        {
+            // Callers already ran EnsureDeviceOpen; skip mid-frame SetupDi re-enumeration if a prior zone closed the handle.
+            if (!HasValidHandle(_keyboardHandle))
+                return false;
+            return SendFeatureReport(EffectStatic, brightness, 0, 0, r, g, b, mask);
+        }
 
         internal static bool WriteStaticZones(ReadOnlySpan<Color> colors, byte brightness,
             Func<byte, byte, byte, byte, byte, bool> send)
@@ -341,7 +365,7 @@ namespace PreySense
         {
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
+                if (!EnsureDeviceOpen(requireKeyboard: true) || !HasValidHandle(_keyboardHandle)) return false;
 
                 byte b = Math.Clamp(brightness, (byte)0, (byte)100);
                 if (b == 0 || mode == 0)
@@ -379,7 +403,7 @@ namespace PreySense
         {
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
+                if (!EnsureDeviceOpen(requireKeyboard: true) || !HasValidHandle(_keyboardHandle)) return false;
                 return SendFeatureReport(TargetKeyboard, EffectStatic, 0, 0, 0, 0, 0, 0, 0x0F);
             }
         }
@@ -393,7 +417,7 @@ namespace PreySense
         {
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || !HasValidHandle(_logoHandle)) return false;
+                if (!EnsureDeviceOpen(requireLogo: true) || !HasValidHandle(_logoHandle)) return false;
 
                 byte b = Math.Clamp(brightness, (byte)0, (byte)100);
                 if (b == 0 || mode == 0)
@@ -417,7 +441,7 @@ namespace PreySense
 
         private bool SendFeatureReport(byte target, byte effect, byte brightness, byte speed, byte direction, byte r, byte g, byte b, byte zoneMask)
         {
-            if (!EnsureDeviceOpen())
+            if (!EnsureDeviceOpen(requireKeyboard: target != TargetCoverLogo, requireLogo: target == TargetCoverLogo))
                 return false;
 
             SafeFileHandle? handle = target == TargetCoverLogo ? _logoHandle : _keyboardHandle;
@@ -528,6 +552,8 @@ namespace PreySense
         {
             EnekCollectionCandidate? keyboard = null;
             EnekCollectionCandidate? logo = null;
+            EnekCollectionCandidate? fallbackKeyboard = null;
+            EnekCollectionCandidate? fallbackLogo = null;
 
             foreach (var candidate in candidates)
             {
@@ -538,21 +564,24 @@ namespace PreySense
                 if (!candidate.HasReportA4)
                     continue;
 
-                bool supportsKeyboard = IsTargetSupported(candidate.AdvertisedTargets, TargetKeyboard);
-                bool supportsLogo = IsTargetSupported(candidate.AdvertisedTargets, TargetCoverLogo);
-                if (!supportsKeyboard && !supportsLogo)
+                bool unadvertised = candidate.AdvertisedTargets is null || candidate.AdvertisedTargets.Count == 0;
+                if (unadvertised)
+                {
+                    fallbackKeyboard ??= candidate;
+                    fallbackLogo ??= candidate;
                     continue;
+                }
 
-                if (keyboard is null && supportsKeyboard)
+                if (keyboard is null && candidate.AdvertisedTargets!.Contains(TargetKeyboard))
                     keyboard = candidate;
-                if (logo is null && supportsLogo)
+                if (logo is null && candidate.AdvertisedTargets!.Contains(TargetCoverLogo))
                     logo = candidate;
 
                 if (keyboard is not null && logo is not null)
                     break;
             }
 
-            return new EnekTargetSelection(keyboard, logo);
+            return new EnekTargetSelection(keyboard ?? fallbackKeyboard, logo ?? fallbackLogo);
         }
 
         internal static void DetectFeatureReports(

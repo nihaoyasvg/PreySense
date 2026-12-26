@@ -26,6 +26,7 @@ public class GameFanInheritanceTests
         cfg.Fans.CustomMethod = (int)CustomFanControlMethod.Software;
         cfg.Fans.HysteresisCelsius = 4;
         cfg.Fans.DecreaseDelaySeconds = 10;
+        cfg.Fans.SoftwareResponseMode = (int)SoftwareFanResponseMode.Smooth;
         cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Auto;
         cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
         cfg.Fans.Turbo.SoftwareCoolingPoints =
@@ -92,6 +93,130 @@ public class GameFanInheritanceTests
         public bool IsDirectEcBoostSupported => false;
     }
 
+    private sealed class ModeSwitchHardware : MockHardwareService, IHardwareService
+    {
+        public int ModeReads, ModeWrites, ThermalReconciliations;
+        public List<byte> FanWrites { get; } = [];
+        public byte? ReportedMode { get; set; }
+        public bool HasOwnedZpcFanTable { get; set; }
+        public byte? RestoredTableMode { get; private set; }
+
+        public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
+        {
+            RestoredTableMode = wmiMode;
+            HasOwnedZpcFanTable = false;
+            detail = "Verified";
+            return true;
+        }
+
+        public override bool SetPowerMode(byte mode)
+        {
+            ModeWrites++;
+            return base.SetPowerMode(mode);
+        }
+
+        public bool TryGetPowerMode(out byte mode)
+        {
+            ModeReads++;
+            mode = ReportedMode ?? CurrentPowerMode;
+            return true;
+        }
+
+        public void ReconcileCpuThermalLimit() => ThermalReconciliations++;
+        public new bool SetFanMode(byte cpuMode, byte gpuMode)
+        {
+            FanWrites.Add(cpuMode);
+            return true;
+        }
+    }
+
+    private static void PrepareModeSwitch(MainViewModel vm)
+    {
+        void Set(string name, object? value) => typeof(MainViewModel)
+            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, value);
+        Set("_dispatcher", null);
+        Set("_sessionPersistGate", new object());
+        Set("_sessionPersistenceClosed", true);
+        vm.ModeToastPresenter = (_, _) => { };
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ConfirmedModeSwitch_AutoToAutoUsesOneModeReadAndNoFanWrite(bool applyCustomLimits)
+    {
+        var hardware = new ModeSwitchHardware();
+        var (vm, _, original) = CreateTestHarness(hardwareOverride: hardware);
+        try
+        {
+            PrepareModeSwitch(vm);
+            ConfigurationService.Instance.Update(cfg =>
+            {
+                cfg.Fans.Performance.ControlMode = (int)FanControlMode.Auto;
+                cfg.Fans.Quiet.ControlMode = (int)FanControlMode.Max;
+            });
+            vm.TuningConfigurationReader = () => new PreySenseConfig();
+            vm.DriverTuningExecutor = _ => throw new AssertFailedException("No driver transaction expected.");
+            CollectionAssert.AreEqual(new byte[] { 0 }, hardware.FanWrites, "Startup must establish Auto.");
+            hardware.ModeReads = hardware.ModeWrites = 0;
+            hardware.FanWrites.Clear();
+
+            Assert.IsTrue(await vm.ApplyModeSwitchAsync(4, applyCustomLimits));
+            Assert.AreEqual(1, hardware.ModeWrites);
+            Assert.AreEqual(1, hardware.ModeReads);
+            Assert.AreEqual(1, hardware.ThermalReconciliations);
+            Assert.AreEqual((byte)4, vm.ActivePowerMode);
+            Assert.IsEmpty(hardware.FanWrites);
+            var fans = vm.GetFanControlDiagnostics();
+            Assert.AreEqual(FanControllerState.FirmwareAuto, fans.State);
+            Assert.AreEqual((byte)4, fans.PowerMode);
+
+            Assert.IsTrue(await vm.ApplyModeSwitchAsync(0, applyCustomLimits));
+            Assert.IsTrue(await vm.ApplyModeSwitchAsync(1, applyCustomLimits));
+            CollectionAssert.AreEqual(new byte[] { 1, 0 }, hardware.FanWrites);
+            Assert.AreEqual(5, hardware.ModeReads, "Both fan writes need a fresh live mode.");
+
+            hardware.HasOwnedZpcFanTable = true;
+            Assert.IsTrue(await vm.ApplyModeSwitchAsync(4, applyCustomLimits));
+            Assert.AreEqual((byte)4, hardware.RestoredTableMode);
+            Assert.AreEqual(7, hardware.ModeReads, "Owned tables always require live mode reconciliation.");
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ModeMismatch_BlocksTuningOrRejectsStaleDriverResult(bool mismatchBeforeTuning)
+    {
+        var hardware = new ModeSwitchHardware();
+        var (vm, _, original) = CreateTestHarness(hardwareOverride: hardware);
+        try
+        {
+            PrepareModeSwitch(vm);
+            var config = new PreySenseConfig();
+            config.Tuning.Performance.ApplyCpuLimits = true;
+            config.Tuning.Performance.CpuPl1Watts = 50;
+            config.Tuning.Performance.CpuPl2Watts = 90;
+            vm.TuningConfigurationReader = () => config;
+            int transactions = 0, notifications = 0;
+            vm.ModeToastPresenter = (_, _) => notifications++;
+            if (mismatchBeforeTuning) hardware.ReportedMode = 1;
+            vm.DriverTuningExecutor = _ =>
+            {
+                transactions++;
+                hardware.ReportedMode = 1;
+                return new(true, "verified");
+            };
+            Assert.IsFalse(await vm.ApplyModeSwitchAsync(4));
+            Assert.AreEqual(mismatchBeforeTuning ? 0 : 1, transactions);
+            Assert.AreEqual(0, notifications);
+            Assert.AreEqual((byte)1, vm.ActivePowerMode);
+            Assert.AreEqual(1, hardware.ThermalReconciliations);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
     [TestMethod]
     public async Task WmiOnlyGameCustom_FallsBackToAutoWithoutApplyingSliders()
     {
@@ -142,7 +267,8 @@ public class GameFanInheritanceTests
             Assert.IsNotNull(running);
             Assert.AreEqual(FanControlMode.Custom, running.ControlMode);
             Assert.AreEqual(4, running.HysteresisCelsius);
-            Assert.AreEqual(10, running.DecreaseDelaySeconds);
+            Assert.AreEqual(0, running.DecreaseDelaySeconds);
+            Assert.AreEqual(SoftwareFanResponseMode.Smooth, running.SoftwareResponseMode);
 
             await vm.EndExclusiveGameSessionAsync();
             Assert.AreEqual((byte)1, vm.ActivePowerMode);
@@ -397,6 +523,24 @@ public class GameFanInheritanceTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void MissingGpuTemperature_SamplesEcOnlyOncePerCycle(bool deferred)
+    {
+        using var hw = new ProductionHardwareService();
+        hw.DeferNvidiaTelemetry = _ => deferred;
+        var calls = new List<string>();
+        var result = hw.ReadGpuTelemetry(
+            TelemetryMetrics.GpuTemperature, TelemetryDemand.FanController,
+            () => { calls.Add("power"); return 1; },
+            _ => { calls.Add("native"); return default; },
+            () => { calls.Add("EC"); return null; },
+            () => Assert.Fail("An awake device should not be released here."));
+        Assert.IsNull(result.Temperature);
+        CollectionAssert.AreEqual(deferred ? new[] { "power", "EC", "native" } : new[] { "power", "native", "EC" }, calls);
+    }
+
+    [TestMethod]
     public void ReadGpuTelemetry_DuringDisplayReturnDeferral_PreservesFanTemperatureOnlyWhenFanControllerActive()
     {
         using var hw = new ProductionHardwareService();
@@ -459,5 +603,61 @@ public class GameFanInheritanceTests
         Assert.IsTrue(ecFallback.InUse);
         Assert.AreEqual(68, ecFallback.Temperature);
         Assert.AreEqual(PreySense.Gpu.GpuSensorSupply.EcTemperatureOnly, ecFallback.SensorSupply);
+    }
+
+    [TestMethod]
+    public async Task SameModeGameSessionSwitch_InvalidatesZgrjSoftwareOwnershipForReapply()
+    {
+        var (vm, _, original) = CreateTestHarness(initialMode: 1);
+        try
+        {
+            int ensureAutoCalls = 0;
+            int applyCalls = 0;
+            var transport = new TestZgrjTransport(
+                () => { ensureAutoCalls++; return true; },
+                () => { applyCalls++; return true; });
+            PrepareModeSwitch(vm);
+            var zgrj = new ZgrjSoftwareFanController(transport);
+            typeof(MainViewModel).GetField("_zgrjSoftwareController", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm, zgrj);
+
+            var profile = FanCurveProfile.CreateDefault(1);
+            profile.ControlMode = FanControlMode.Custom;
+            profile.CustomMethod = CustomFanControlMethod.Software;
+            var follower = new FanCurveFollower();
+            var caps = FanHardwareCapabilities.Phn1671Ec105;
+
+            var first = zgrj.ApplyCurveTick(1, 65, 60, profile, follower, caps, nowMs: 1000);
+            Assert.IsTrue(first.Succeeded);
+            Assert.IsTrue(first.WroteHardware);
+            Assert.IsTrue(zgrj.IsTableOwned);
+
+            // Simulate firmware mode switch in the same mode (e.g., Balanced game session without fan override).
+            var switchMethod = typeof(MainViewModel).GetMethod("ApplyModeSwitchAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            Assert.IsTrue(await (Task<bool>)switchMethod.Invoke(vm, [(byte)1, false, false])!);
+            Assert.IsFalse(zgrj.IsTableOwned, "Firmware SetPowerMode resets EC XRAM to ROM even for the same mode.");
+
+            var reapplied = zgrj.ApplyCurveTick(1, 65, 60, profile, follower, caps, nowMs: 2000);
+            Assert.IsTrue(reapplied.Succeeded);
+            Assert.IsTrue(reapplied.WroteHardware, "Next curve tick must re-write the EC table after mode switch.");
+            Assert.AreEqual(2, ensureAutoCalls);
+            Assert.AreEqual(2, applyCalls);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    private sealed class TestZgrjTransport(Func<bool> ensureAuto, Func<bool> apply) : IZgrjFanTableTransport
+    {
+        public bool EnsureAutoFanMode() => ensureAuto();
+        public bool TryApplyStageTargets(byte wmiMode, IReadOnlyList<CompassFanStage> stages, out string detail)
+        {
+            detail = "ok";
+            return apply();
+        }
+        public bool TryRestoreFactoryTable(byte wmiMode, out string detail)
+        {
+            detail = "ok";
+            return true;
+        }
     }
 }

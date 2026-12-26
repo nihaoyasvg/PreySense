@@ -13,7 +13,8 @@ public enum SecondaryDevicePreviewKind
     TurboKey = 0,
     CoverLogo = 1,
     LightBar = 2,
-    Generic = 3
+    Generic = 3,
+    BaseLogo = 4
 }
 
 public enum SecondaryPreviewEffectKind
@@ -30,7 +31,8 @@ public enum SecondaryLightingModeKind
     FollowMode = 0,
     SyncWithKeyboard = 1,
     DeviceMode = 2,
-    Off = 3
+    Off = 3,
+    SoftwareEffect = 4
 }
 
 public sealed record SecondaryLightingModeOption(
@@ -42,7 +44,10 @@ public sealed record SecondaryLightingModeOption(
     bool SupportsDirection = false,
     bool SupportsRandomColors = false,
     int SpeedMin = 1,
-    int SpeedMax = 5)
+    int SpeedMax = 5,
+    string? SoftwareEffectId = null,
+    bool SupportsAutoColor = false,
+    int ColorSlotCount = 1)
 {
     public override string ToString() => Name;
 }
@@ -72,28 +77,38 @@ public partial class MainViewModel
     }
 
     public SecondaryDevicePreviewKind SecondaryPreviewKind =>
-        IsLegacyCoverEditorVisible || SelectedLightingDevice?.IsCoverLogo == true
-            ? SecondaryDevicePreviewKind.CoverLogo
-            : SelectedLightingDevice?.IsModeKey == true
-                ? SecondaryDevicePreviewKind.TurboKey
-                : SelectedLightingDevice?.IsLightBar == true
-                    ? SecondaryDevicePreviewKind.LightBar
-                    : SecondaryDevicePreviewKind.Generic;
+        SelectedLightingDevice is { IsBaseLogo: true }
+            ? SecondaryDevicePreviewKind.BaseLogo
+            : IsLegacyCoverEditorVisible || SelectedLightingDevice is { IsCoverLogo: true }
+                ? SecondaryDevicePreviewKind.CoverLogo
+                : SelectedLightingDevice?.IsModeKey == true
+                    ? SecondaryDevicePreviewKind.TurboKey
+                    : SelectedLightingDevice?.IsLightBar == true
+                        ? SecondaryDevicePreviewKind.LightBar
+                        : SecondaryDevicePreviewKind.Generic;
 
     public string SecondaryDeviceTitle =>
         IsLegacyCoverEditorVisible
-            ? (SelectedLightingDevice is { IsCoverLogo: true }
+            ? (SelectedLightingDevice is { IsCoverLogo: true } or { IsBaseLogo: true }
                 ? LocalizationService.Get(SelectedLightingDevice.DisplayName)
-                : LocalizationService.Get("Logo"))
+                : LocalizationService.Get("Cover_Logo"))
             : SelectedLightingDevice is { } dev
                 ? LocalizationService.Get(dev.DisplayName)
                 : LocalizationService.Get("Lighting");
 
+    private string? ResolveLightingHardwareModel() =>
+        _cachedFanIdentity?.Model ?? _hw?.GetFanReferenceIdentity().Model ?? AcerModel.ProductName;
+
     public bool IsNeoCoverLogo =>
-        AcerModel.IsNeoModel(_cachedFanIdentity?.Model ?? _hw?.GetFanReferenceIdentity().Model ?? AcerModel.ProductName);
+        AcerModel.IsNeoModel(ResolveLightingHardwareModel());
+
+    public bool IsContinuousHeliosLightBar =>
+        AcerModel.IsContinuousHeliosLightBarModel(ResolveLightingHardwareModel());
 
     public bool ShowSecondaryBrightness =>
-        SelectedSecondaryLightingMode?.Kind is SecondaryLightingModeKind.FollowMode or SecondaryLightingModeKind.DeviceMode;
+        SelectedSecondaryLightingMode?.Kind is SecondaryLightingModeKind.FollowMode
+            or SecondaryLightingModeKind.DeviceMode
+            or SecondaryLightingModeKind.SoftwareEffect;
 
     public int SecondaryBrightness
     {
@@ -124,21 +139,29 @@ public partial class MainViewModel
     }
 
     public bool ShowSecondarySpeed =>
-        SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsSpeed: true };
+        SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode or SecondaryLightingModeKind.SoftwareEffect, SupportsSpeed: true };
 
     public int SecondarySpeedMinimum =>
-        IsLegacyCoverEditorVisible ? 1 : DeviceLightingSpeedMinimum;
+        IsLegacyCoverEditorVisible ? 1
+        : SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect ? 0
+        : DeviceLightingSpeedMinimum;
 
     public int SecondarySpeedMaximum =>
-        IsLegacyCoverEditorVisible ? 5 : DeviceLightingSpeedMaximum;
+        IsLegacyCoverEditorVisible ? 5
+        : SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect ? 100
+        : DeviceLightingSpeedMaximum;
 
     public int SecondarySpeedLevel
     {
-        get => IsLegacyCoverEditorVisible ? LogoAnimationSpeedLevel : DeviceLightingSpeedLevel;
+        get => IsLegacyCoverEditorVisible ? LogoAnimationSpeedLevel
+            : SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect ? DeviceLightingSpeed
+            : DeviceLightingSpeedLevel;
         set
         {
             if (IsLegacyCoverEditorVisible)
                 LogoAnimationSpeedLevel = value;
+            else if (SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect)
+                DeviceLightingSpeed = value;
             else
                 DeviceLightingSpeedLevel = value;
             OnPropertyChanged();
@@ -166,11 +189,169 @@ public partial class MainViewModel
         && SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.DeviceMode
         && ShowIndividualLedGrid;
 
+    public bool ShowSecondaryColorAutoToggle =>
+        SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.SoftwareEffect, SupportsAutoColor: true };
+
+    public bool ShowSecondaryPrimaryColor =>
+        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect
+            ? SelectedSecondaryLightingMode.ColorSlotCount >= 1
+            : (SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsColorFields: true }
+                && SecondaryPreviewEffect != SecondaryPreviewEffectKind.Neon
+                && !(SecondaryPreviewKind == SecondaryDevicePreviewKind.CoverLogo
+                    && SelectedLightingDevice?.IsBaseLogo != true
+                    && SecondaryPreviewEffect != SecondaryPreviewEffectKind.Static));
+
+    public bool ShowSecondarySecondaryColor =>
+        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect
+        && SelectedSecondaryLightingMode.ColorSlotCount >= 2;
+
+    public int SecondaryColorSlotCount =>
+        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect
+            ? SelectedSecondaryLightingMode.ColorSlotCount
+            : (ShowSecondaryPrimaryColor ? 1 : 0);
+
     public bool ShowSecondaryColorEditor =>
-        SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsColorFields: true }
-        && (SecondaryPreviewEffect == SecondaryPreviewEffectKind.Static
-            || (SecondaryPreviewEffect == SecondaryPreviewEffectKind.Breathing
-                && SecondaryPreviewKind != SecondaryDevicePreviewKind.CoverLogo));
+        ShowSecondaryPrimaryColor || ShowSecondarySecondaryColor || ShowSecondaryColorAutoToggle;
+
+    public bool ShowLightBarGradientAction =>
+        !IsLegacyCoverEditorVisible
+        && SelectedLightingDevice?.IsLightBar == true
+        && SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, Value: -1 }
+        && LightingLedEditors.Count >= 2;
+
+    private int _lastActiveCoverLightingMode = 1;
+
+    public bool IsSecondaryLightingEnabled
+    {
+        get => IsLegacyCoverEditorVisible ? IsCoverLightingEnabled : DeviceLightingEnabled;
+        set
+        {
+            if (IsLegacyCoverEditorVisible)
+            {
+                if (value)
+                {
+                    if (CoverLightingMode == 0)
+                    {
+                        IsCoverLightingEnabled = true;
+                        CoverLightingMode = _lastActiveCoverLightingMode is > 0 and <= 4 ? _lastActiveCoverLightingMode : 1;
+                    }
+                    else
+                    {
+                        IsCoverLightingEnabled = true;
+                        if (CoverLightingMode != 4 && CoverBrightness == 0)
+                            CoverBrightness = 100;
+                        ScheduleCoverLightingCommit();
+                    }
+                }
+                else
+                {
+                    if (CoverLightingMode is > 0 and <= 4)
+                        _lastActiveCoverLightingMode = CoverLightingMode;
+                    IsCoverLightingEnabled = false;
+                    CoverLightingMode = 0;
+                }
+            }
+            else
+            {
+                if (value && DeviceLightingBrightness == 0 && SelectedSecondaryLightingMode?.Kind != SecondaryLightingModeKind.FollowMode)
+                    DeviceLightingBrightness = 100;
+                DeviceLightingEnabled = value;
+            }
+            OnPropertyChanged(nameof(IsSecondaryLightingEnabled));
+            OnPropertyChanged(nameof(IsSecondaryLightingOff));
+            NotifySecondaryLightingState();
+        }
+    }
+
+    public bool IsSecondaryLightingOff
+    {
+        get => !IsSecondaryLightingEnabled;
+        set => IsSecondaryLightingEnabled = !value;
+    }
+
+    internal string? ResolveSyncedKeyboardSoftwareEffectId()
+    {
+        if (!IsSoftwareEffectTag(_lightingEffectTag))
+            return null;
+        if (_lightingEffectTag.StartsWith("RS:", StringComparison.Ordinal))
+        {
+            string id = _lightingEffectTag[3..];
+            return string.Equals(id, "custom", StringComparison.OrdinalIgnoreCase) ? "static" : id;
+        }
+        if (_lightingEffectTag.StartsWith("DYN:", StringComparison.Ordinal))
+            return LightingEditorViewModel.LegacyDynToEffectId(_lightingEffectTag[4..], ShowLegacyLightingControls);
+        return null;
+    }
+
+    public string? SecondaryPreviewSoftwareEffectId =>
+        !IsSecondaryLightingEnabled
+            ? null
+            : SelectedSecondaryLightingMode?.Kind switch
+            {
+                SecondaryLightingModeKind.SoftwareEffect => SelectedSecondaryLightingMode.SoftwareEffectId,
+                SecondaryLightingModeKind.SyncWithKeyboard when IsSoftwareEffectTag(_lightingEffectTag)
+                    => ResolveSyncedKeyboardSoftwareEffectId(),
+                _ => null
+            };
+
+    public string SecondaryPreviewColor2Hex =>
+        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SyncWithKeyboard
+            ? SecondaryHexColor
+            : SecondaryColor2Hex;
+
+    public string SecondaryPreviewColor3Hex =>
+        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SyncWithKeyboard
+            ? ThirdHexColor
+            : SecondaryColor3Hex;
+
+    public string SecondaryPreviewColor4Hex =>
+        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SyncWithKeyboard
+            ? FourthHexColor
+            : SecondaryColor4Hex;
+
+    public bool SecondaryPreviewAutoColor =>
+        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SyncWithKeyboard
+            ? IsLightingAutoColor
+            : IsSecondaryAutoColor;
+
+    public bool SecondaryPreviewUsesColor =>
+        SelectedSecondaryLightingMode?.Kind != SecondaryLightingModeKind.DeviceMode
+        || SelectedSecondaryLightingMode.SupportsColorFields;
+
+    public void ApplyLightBarGradient()
+    {
+        if (LightingLedEditors.Count < 2)
+            return;
+
+        var start = Controls.Lighting.LightingRgb.ParseOrDefault(LightingLedEditors[0].ColorHex, Controls.Lighting.LightingRgb.PredatorTeal);
+        var end = Controls.Lighting.LightingRgb.ParseOrDefault(LightingLedEditors[^1].ColorHex, Controls.Lighting.LightingRgb.SecondaryPink);
+        if (start == end)
+        {
+            var alt = Controls.Lighting.LightingRgb.ParseOrDefault(SecondaryColor2Hex, Controls.Lighting.LightingRgb.SecondaryPink);
+            end = alt != start ? alt : Controls.Lighting.LightingRgb.SecondaryPink;
+        }
+
+        _loadingDeviceEditor = true;
+        try
+        {
+            SyncAllBarLeds = false;
+            DeviceLightingIndividualColors = true;
+            int last = LightingLedEditors.Count - 1;
+            for (int i = 0; i <= last; i++)
+            {
+                double t = i / (double)last;
+                LightingLedEditors[i].ColorHex = Controls.Lighting.LightingRgb.Lerp(start, end, t).ToHex();
+            }
+            if (SelectedLightingKey is { } selected)
+                OnPropertyChanged(nameof(SecondaryColorHex));
+        }
+        finally
+        {
+            _loadingDeviceEditor = false;
+        }
+        NotifySecondaryLightingState();
+        ScheduleDeviceLighting();
+    }
 
     public string SecondaryColorHex
     {
@@ -207,24 +388,28 @@ public partial class MainViewModel
         get
         {
             var mode = SelectedSecondaryLightingMode;
-            if (mode is null || mode.Kind == SecondaryLightingModeKind.Off)
+            if (!IsSecondaryLightingEnabled || mode is null || mode.Kind == SecondaryLightingModeKind.Off)
                 return "#000000";
 
             if (mode.Kind == SecondaryLightingModeKind.FollowMode)
                 return ModeKeyLighting.SharedColorFor(
-                    ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors,
+                    ConfigurationService.Instance.GetLightingSettings().PowerModeColors,
                     ActivePowerMode);
 
             if (mode.Kind == SecondaryLightingModeKind.SyncWithKeyboard)
             {
+                if (!IsKeyboardLightingEnabled)
+                    return "#000000";
                 if (string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase)
                     || (IsPerKeyKeyboard && IsModeKeyFollowMode))
                 {
                     return ModeKeyLighting.SharedColorFor(
-                        ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors,
+                        ConfigurationService.Instance.GetLightingSettings().PowerModeColors,
                         ActivePowerMode);
                 }
+                if (IsSoftwareEffectTag(_lightingEffectTag) && SecondaryPreviewEffect == SecondaryPreviewEffectKind.Animated)
+                    return SelectedHexColor;
                 return UsesAveragedCoverColor() ? AverageZoneHexColor() : SelectedHexColor;
             }
 
@@ -237,7 +422,7 @@ public partial class MainViewModel
         get
         {
             var mode = SelectedSecondaryLightingMode;
-            if (mode is null || mode.Kind == SecondaryLightingModeKind.Off)
+            if (!IsSecondaryLightingEnabled || mode is null || mode.Kind == SecondaryLightingModeKind.Off)
                 return 0;
 
             if (mode.Kind == SecondaryLightingModeKind.FollowMode)
@@ -245,6 +430,8 @@ public partial class MainViewModel
 
             if (mode.Kind == SecondaryLightingModeKind.SyncWithKeyboard)
             {
+                if (!IsKeyboardLightingEnabled)
+                    return 0;
                 bool kbdMode = string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase)
                     || (IsPerKeyKeyboard && IsModeKeyFollowMode);
@@ -255,17 +442,59 @@ public partial class MainViewModel
         }
     }
 
+    private static readonly LightingModeInfo[] LegacyCoverPreviewModes =
+    [
+        new(ModeKeyLighting.FollowOperatingMode, "Mode"),
+        new(1, "Static"),
+        new(2, "Breathing", SupportsSpeed: true, SpeedMinimum: 1, SpeedMaximum: 5),
+        new(3, "Neon", SupportsSpeed: true, SpeedMinimum: 1, SpeedMaximum: 5)
+    ];
+
+    private static SecondaryPreviewEffectKind PreviewEffectFromMode(string? rawName, bool supportsSpeed)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+            return supportsSpeed ? SecondaryPreviewEffectKind.Animated : SecondaryPreviewEffectKind.Static;
+        if (rawName.Contains("Breathing", StringComparison.OrdinalIgnoreCase))
+            return SecondaryPreviewEffectKind.Breathing;
+        if (rawName.Contains("Neon", StringComparison.OrdinalIgnoreCase)
+            || rawName.Contains("Rainbow", StringComparison.OrdinalIgnoreCase)
+            || rawName.Contains("Color Cycle", StringComparison.OrdinalIgnoreCase))
+            return SecondaryPreviewEffectKind.Neon;
+        if (rawName.Contains("Static", StringComparison.OrdinalIgnoreCase)
+            || rawName.Contains("Custom", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(rawName, "Mode", StringComparison.OrdinalIgnoreCase))
+            return SecondaryPreviewEffectKind.Static;
+        return supportsSpeed ? SecondaryPreviewEffectKind.Animated : SecondaryPreviewEffectKind.Static;
+    }
+
     public SecondaryPreviewEffectKind SecondaryPreviewEffect
     {
         get
         {
             var mode = SelectedSecondaryLightingMode;
-            if (mode is null || mode.Kind == SecondaryLightingModeKind.Off)
+            if (!IsSecondaryLightingEnabled || mode is null || mode.Kind == SecondaryLightingModeKind.Off)
                 return SecondaryPreviewEffectKind.Off;
             if (mode.Kind == SecondaryLightingModeKind.FollowMode)
                 return SecondaryPreviewEffectKind.Static;
             if (mode.Kind == SecondaryLightingModeKind.SyncWithKeyboard)
             {
+                if (IsSoftwareEffectTag(_lightingEffectTag))
+                {
+                    string? effectId = ResolveSyncedKeyboardSoftwareEffectId();
+                    return string.IsNullOrWhiteSpace(effectId)
+                        || string.Equals(effectId, "static", StringComparison.OrdinalIgnoreCase)
+                        ? SecondaryPreviewEffectKind.Static
+                        : SecondaryPreviewEffectKind.Animated;
+                }
+
+                var perKeyKbd = LightingDevices?.FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys);
+                var targetModes = IsLegacyCoverEditorVisible
+                    ? (IReadOnlyList<LightingModeInfo>)LegacyCoverPreviewModes
+                    : LightingDeviceModes;
+                var resolved = ResolveSyncedTargetMode(targetModes, _lightingEffectTag, perKeyKbd?.Modes);
+                if (resolved is not null)
+                    return PreviewEffectFromMode(resolved.Name, resolved.SupportsSpeed);
+
                 return SyncedModeKeyModeFromKeyboardEffect(_lightingEffectTag) switch
                 {
                     4 => SecondaryPreviewEffectKind.Breathing,
@@ -278,18 +507,10 @@ public partial class MainViewModel
                 ? mode.Value switch { 2 => "Breathing", 3 => "Neon", _ => "Static" }
                 : SelectedLightingDeviceMode?.Name ?? mode.Name;
 
-            if (rawName.Contains("Breathing", StringComparison.OrdinalIgnoreCase))
-                return SecondaryPreviewEffectKind.Breathing;
-            if (rawName.Contains("Neon", StringComparison.OrdinalIgnoreCase)
-                || rawName.Contains("Rainbow", StringComparison.OrdinalIgnoreCase)
-                || rawName.Contains("Color Cycle", StringComparison.OrdinalIgnoreCase))
-                return SecondaryPreviewEffectKind.Neon;
-            if (rawName.Contains("Static", StringComparison.OrdinalIgnoreCase)
-                || rawName.Contains("Custom", StringComparison.OrdinalIgnoreCase))
-                return SecondaryPreviewEffectKind.Static;
-            if (mode.SupportsSpeed)
+            if (mode.Kind == SecondaryLightingModeKind.SoftwareEffect)
                 return SecondaryPreviewEffectKind.Animated;
-            return SecondaryPreviewEffectKind.Static;
+
+            return PreviewEffectFromMode(rawName, mode.SupportsSpeed);
         }
     }
 
@@ -300,6 +521,9 @@ public partial class MainViewModel
             int pct = SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SyncWithKeyboard
                 ? RgbSpeed
                 : IsLegacyCoverEditorVisible ? CoverSpeed : DeviceLightingSpeed;
+            if (SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SoftwareEffect
+                || (SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SyncWithKeyboard && IsSoftwareEffectTag(_lightingEffectTag)))
+                return Math.Clamp(0.2 + (pct / 100.0) * 2.8, 0.1, 4.0);
             return Math.Clamp(0.4 + (pct / 100.0) * 2.2, 0.25, 3.0);
         }
     }
@@ -313,19 +537,18 @@ public partial class MainViewModel
 
             if (IsLegacyCoverEditorVisible)
             {
-                SecondaryLightingModes.Add(new(SecondaryLightingModeKind.FollowMode, 4, LocalizationService.Get("Lighting_Follow_Power_Mode")));
+                SecondaryLightingModes.Add(new(SecondaryLightingModeKind.FollowMode, 4, LocalizationService.Get("Mode")));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.SyncWithKeyboard, SyncWithKeyboardOptionValue, LocalizationService.Get("Sync_With_Keyboard")));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.DeviceMode, 1, LocalizationService.Get("Static"), SupportsSpeed: false, SupportsColorFields: true));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.DeviceMode, 2, LocalizationService.Get("Breathing"), SupportsSpeed: true, SupportsColorFields: false, SpeedMin: 1, SpeedMax: 5));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.DeviceMode, 3, LocalizationService.Get("Neon"), SupportsSpeed: true, SupportsColorFields: false, SpeedMin: 1, SpeedMax: 5));
-                SecondaryLightingModes.Add(new(SecondaryLightingModeKind.Off, 0, LocalizationService.Get("Off")));
 
+                int coverTargetMode = CoverLightingMode != 0 ? CoverLightingMode : _lastActiveCoverLightingMode;
                 _selectedSecondaryLightingMode = IsCoverSyncWithKeyboard
                     ? SecondaryLightingModes.FirstOrDefault(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard)
-                    : CoverLightingMode == 0
-                        ? SecondaryLightingModes.FirstOrDefault(m => m.Kind == SecondaryLightingModeKind.Off)
-                        : SecondaryLightingModes.FirstOrDefault(m => m.Kind != SecondaryLightingModeKind.SyncWithKeyboard && m.Value == CoverLightingMode)
-                          ?? SecondaryLightingModes.FirstOrDefault();
+                    : SecondaryLightingModes.FirstOrDefault(m => m.Kind != SecondaryLightingModeKind.SyncWithKeyboard && m.Value == coverTargetMode)
+                      ?? SecondaryLightingModes.FirstOrDefault(m => m.Value == 1)
+                      ?? SecondaryLightingModes.FirstOrDefault();
             }
             else if (SelectedLightingDevice is { } device && !IsPerKeyKeyboard)
             {
@@ -334,16 +557,14 @@ public partial class MainViewModel
 
                 var follow = LightingDeviceModes.FirstOrDefault(m => ModeKeyLighting.IsFollowMode(m.Value));
                 if (follow is not null)
-                    SecondaryLightingModes.Add(new(SecondaryLightingModeKind.FollowMode, follow.Value, LocalizationService.Get("Lighting_Follow_Power_Mode")));
+                    SecondaryLightingModes.Add(new(SecondaryLightingModeKind.FollowMode, follow.Value, LocalizationService.Get("Mode")));
 
                 if (CanDeviceSyncWithKeyboard)
                     SecondaryLightingModes.Add(new(SecondaryLightingModeKind.SyncWithKeyboard, SyncWithKeyboardOptionValue, LocalizationService.Get("Sync_With_Keyboard")));
 
-                bool hasStaticMode = LightingDeviceModes.Any(m => m.Name.Equals("STATIC", StringComparison.OrdinalIgnoreCase));
                 foreach (var mode in LightingDeviceModes)
                 {
                     if (ModeKeyLighting.IsFollowMode(mode.Value)) continue;
-                    if (device.IsCoverLogo && hasStaticMode && mode.Name.Equals("Direct", StringComparison.OrdinalIgnoreCase)) continue;
                     SecondaryLightingModes.Add(new(
                         SecondaryLightingModeKind.DeviceMode,
                         mode.Value,
@@ -356,12 +577,32 @@ public partial class MainViewModel
                         SpeedMax: mode.SpeedMaximum));
                 }
 
-                SecondaryLightingModes.Add(new(SecondaryLightingModeKind.Off, OffOptionValue, LocalizationService.Get("Off")));
+                if (device.IsLightBar)
+                {
+                    foreach (var fx in Controls.Lighting.LocalLightingEditorHost.GetDynamicBarEffects())
+                    {
+                        SecondaryLightingModes.Add(new(
+                            SecondaryLightingModeKind.SoftwareEffect,
+                            -100,
+                            fx.LocalizedName,
+                            SupportsSpeed: fx.SupportsSpeed,
+                            SupportsColorFields: fx.ColorCount > 0,
+                            SpeedMin: 0,
+                            SpeedMax: 100,
+                            SoftwareEffectId: fx.Id,
+                            SupportsAutoColor: fx.SupportsAutoColor,
+                            ColorSlotCount: fx.ColorCount));
+                    }
+                }
 
-                _selectedSecondaryLightingMode = !DeviceLightingEnabled
-                    ? SecondaryLightingModes.FirstOrDefault(m => m.Kind == SecondaryLightingModeKind.Off)
-                    : (CanDeviceSyncWithKeyboard && IsModeKeySyncWithKeyboard)
-                        ? SecondaryLightingModes.FirstOrDefault(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard)
+                _selectedSecondaryLightingMode = (CanDeviceSyncWithKeyboard && IsModeKeySyncWithKeyboard)
+                    ? SecondaryLightingModes.FirstOrDefault(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard)
+                    : !string.IsNullOrWhiteSpace(_activeSecondarySoftwareEffectId)
+                        ? SecondaryLightingModes.FirstOrDefault(m => m.Kind == SecondaryLightingModeKind.SoftwareEffect
+                            && string.Equals(m.SoftwareEffectId, _activeSecondarySoftwareEffectId, StringComparison.OrdinalIgnoreCase))
+                          ?? SecondaryLightingModes.FirstOrDefault(m =>
+                              m.Kind is SecondaryLightingModeKind.FollowMode or SecondaryLightingModeKind.DeviceMode
+                              && m.Value == SelectedLightingDeviceMode?.Value)
                         : SecondaryLightingModes.FirstOrDefault(m =>
                             m.Kind is SecondaryLightingModeKind.FollowMode or SecondaryLightingModeKind.DeviceMode
                             && m.Value == SelectedLightingDeviceMode?.Value)
@@ -417,6 +658,7 @@ public partial class MainViewModel
         switch (option.Kind)
         {
             case SecondaryLightingModeKind.SyncWithKeyboard:
+                _activeSecondarySoftwareEffectId = null;
                 _loadingDeviceEditor = true;
                 try { DeviceLightingEnabled = true; }
                 finally { _loadingDeviceEditor = false; }
@@ -424,16 +666,33 @@ public partial class MainViewModel
                 break;
 
             case SecondaryLightingModeKind.Off:
+                _activeSecondarySoftwareEffectId = null;
                 _loadingDeviceEditor = true;
                 try { IsModeKeySyncWithKeyboard = false; }
                 finally { _loadingDeviceEditor = false; }
                 DeviceLightingEnabled = false;
                 break;
 
+            case SecondaryLightingModeKind.SoftwareEffect:
+                bool wasBarOff = !DeviceLightingEnabled;
+                _activeSecondarySoftwareEffectId = option.SoftwareEffectId;
+                _loadingDeviceEditor = true;
+                try
+                {
+                    IsModeKeySyncWithKeyboard = false;
+                    DeviceLightingEnabled = true;
+                    if (wasBarOff && DeviceLightingBrightness == 0)
+                        DeviceLightingBrightness = 100;
+                }
+                finally { _loadingDeviceEditor = false; }
+                ScheduleDeviceLighting();
+                break;
+
             case SecondaryLightingModeKind.FollowMode:
             case SecondaryLightingModeKind.DeviceMode:
                 var target = LightingDeviceModes.FirstOrDefault(m => m.Value == option.Value);
                 bool wasDeviceOff = !DeviceLightingEnabled;
+                _activeSecondarySoftwareEffectId = null;
                 _loadingDeviceEditor = true;
                 try
                 {
@@ -447,7 +706,7 @@ public partial class MainViewModel
                 finally { _loadingDeviceEditor = false; }
                 ScheduleDeviceLighting();
                 if (_hw is ProductionHardwareService prod)
-                    prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
+                    prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetLightingSettings());
                 break;
         }
     }
@@ -455,7 +714,10 @@ public partial class MainViewModel
     internal void NotifySecondaryLightingState()
     {
         OnPropertyChanged(nameof(SecondaryPreviewKind));
+        OnPropertyChanged(nameof(IsSecondaryLightingEnabled));
+        OnPropertyChanged(nameof(IsSecondaryLightingOff));
         OnPropertyChanged(nameof(IsNeoCoverLogo));
+        OnPropertyChanged(nameof(IsContinuousHeliosLightBar));
         OnPropertyChanged(nameof(SecondaryDeviceTitle));
         OnPropertyChanged(nameof(ShowSecondaryBrightness));
         OnPropertyChanged(nameof(SecondaryBrightness));
@@ -467,37 +729,105 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(ShowSecondaryRandomColors));
         OnPropertyChanged(nameof(ShowSecondarySyncAllLeds));
         OnPropertyChanged(nameof(ShowSecondaryIndividualLedGrid));
+        OnPropertyChanged(nameof(ShowLightBarGradientAction));
+        OnPropertyChanged(nameof(ShowSecondaryColorAutoToggle));
+        OnPropertyChanged(nameof(ShowSecondaryPrimaryColor));
+        OnPropertyChanged(nameof(ShowSecondarySecondaryColor));
+        OnPropertyChanged(nameof(SecondaryColorSlotCount));
         OnPropertyChanged(nameof(ShowSecondaryColorEditor));
         OnPropertyChanged(nameof(SecondaryColorHex));
+        OnPropertyChanged(nameof(SecondaryColor2Hex));
+        OnPropertyChanged(nameof(SecondaryColor3Hex));
+        OnPropertyChanged(nameof(SecondaryColor4Hex));
         OnPropertyChanged(nameof(SecondaryPreviewColorHex));
+        OnPropertyChanged(nameof(SecondaryPreviewColor2Hex));
+        OnPropertyChanged(nameof(SecondaryPreviewColor3Hex));
+        OnPropertyChanged(nameof(SecondaryPreviewColor4Hex));
         OnPropertyChanged(nameof(SecondaryPreviewBrightness));
         OnPropertyChanged(nameof(SecondaryPreviewEffect));
         OnPropertyChanged(nameof(SecondaryPreviewSpeed));
+        OnPropertyChanged(nameof(SecondaryPreviewSoftwareEffectId));
+        OnPropertyChanged(nameof(SecondaryPreviewAutoColor));
+        OnPropertyChanged(nameof(SecondaryPreviewUsesColor));
     }
 
-    private static string LocalizeSecondaryModeName(string rawName)
+    internal static string LocalizeSecondaryModeName(string rawName)
     {
-        string normalized = (rawName ?? string.Empty).Trim().ToUpperInvariant();
-        return normalized switch
+        string trimmed = (rawName ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            return string.Empty;
+
+        return trimmed.ToUpperInvariant() switch
         {
-            "MODE" => LocalizationService.Get("Lighting_Follow_Power_Mode"),
-            "DIRECT" => LocalizationService.Get("Lighting_Mode_Direct"),
-            "STATIC" or "STATIC / INDIVIDUAL KEYS" => LocalizationService.Get("Static"),
-            "CUSTOM COLORS" => LocalizationService.Get("Lighting_Mode_Custom_Colors"),
+            "MODE" => LocalizationService.Get("Mode"),
+            "STATIC" or "STATIC / INDIVIDUAL KEYS" or "CUSTOM COLORS" => LocalizationService.Get("Static"),
             "BREATHING" => LocalizationService.Get("Breathing"),
             "NEON" => LocalizationService.Get("Neon"),
+            "COLOR CYCLE" => LocalizationService.Get("Rainbow_Cycle"),
+            "OFF" => LocalizationService.Get("Off"),
+            "RIPPLE" => LocalizationService.Get("Ripple"),
+            "ZOOM" => LocalizationService.Get("Zoom"),
             "WAVE" => LocalizationService.Get("Lighting_Mode_Wave"),
             "SHIFTING" => LocalizationService.Get("Lighting_Mode_Shifting"),
-            "ZOOM" => LocalizationService.Get("Zoom"),
             "METEOR" => LocalizationService.Get("Lighting_Mode_Meteor"),
             "TWINKLING" => LocalizationService.Get("Lighting_Mode_Twinkling"),
-            "RIPPLE" => LocalizationService.Get("Ripple"),
             "FLASH" => LocalizationService.Get("Lighting_Mode_Flash"),
             "RAINBOW" => LocalizationService.Get("Lighting_Mode_Rainbow"),
             "SPECTRUM" => LocalizationService.Get("Lighting_Mode_Spectrum"),
             "MUSIC" => LocalizationService.Get("Lighting_Mode_Music"),
-            "OFF" => LocalizationService.Get("Off"),
-            _ => Controls.Lighting.LocalLightingEditorHost.TitleCaseEffectName(rawName ?? string.Empty)
+            "DIRECT" => LocalizationService.Get("Lighting_Mode_Direct"),
+            "SNAKE" => LocalizationService.Get("Lighting_Mode_Snake"),
+            "DISCO" => LocalizationService.Get("Lighting_Mode_Disco"),
+            "SCANNER" => LocalizationService.Get("Lighting_Mode_Scanner"),
+            "STROBE" => LocalizationService.Get("Lighting_Mode_Strobe"),
+            "RAINDROP" or "RAIN DROP" => LocalizationService.Get("Lighting_Mode_Raindrop"),
+            "LIGHTNING" => LocalizationService.Get("Lighting_Mode_Lightning"),
+            "SPOT" => LocalizationService.Get("Lighting_Mode_Spot"),
+            "STAR" => LocalizationService.Get("Lighting_Mode_Star"),
+            "FIREBALL" => LocalizationService.Get("Lighting_Mode_Fireball"),
+            "SNOW" => LocalizationService.Get("Lighting_Mode_Snow"),
+            "HEARTBEAT" => LocalizationService.Get("Lighting_Mode_Heartbeat"),
+            "DAZZLING" => LocalizationService.Get("Lighting_Mode_Dazzling"),
+            "MATRIX" => LocalizationService.Get("Lighting_Mode_Matrix"),
+            "SWIPING" => LocalizationService.Get("Lighting_Mode_Swiping"),
+            "RACING" => LocalizationService.Get("Lighting_Mode_Racing"),
+            "SPROUTING" => LocalizationService.Get("Lighting_Mode_Sprouting"),
+            "PINGPONG" or "PING-PONG" => LocalizationService.Get("Lighting_Mode_PingPong"),
+            "ROWWAVE" or "ROW WAVE" => LocalizationService.Get("Lighting_Mode_RowWave"),
+            "LIGHT SHOW" or "LIGHT_SHOW" => LocalizationService.Get("Lighting_Mode_LightShow"),
+            "SNAKE_RAINROW" or "SNAKE_RAINBOW" or "SNAKE RAINBOW" => LocalizationService.Get("Lighting_Mode_SnakeRainbow"),
+            "STACK" => LocalizationService.Get("Lighting_Mode_Stack"),
+            "MOTION_POINT" or "MOTION POINT" => LocalizationService.Get("Lighting_Mode_MotionPoint"),
+            "ZOOM_IN" or "ZOOM IN" => LocalizationService.Get("Lighting_Mode_ZoomIn"),
+            _ => FormatSecondaryModeFallback(trimmed)
         };
+    }
+
+    private static string FormatSecondaryModeFallback(string rawName)
+    {
+        string normalized = rawName.Replace('_', ' ').Trim();
+        if (normalized.Length == 0)
+            return string.Empty;
+
+        var chars = normalized.ToCharArray();
+        bool capitalizeNext = true;
+        for (int i = 0; i < chars.Length; i++)
+        {
+            char c = chars[i];
+            if (char.IsLetter(c))
+            {
+                chars[i] = capitalizeNext ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c);
+                capitalizeNext = false;
+            }
+            else if (char.IsWhiteSpace(c) || c == '-' || c == '/' || c == '(')
+            {
+                capitalizeNext = true;
+            }
+            else if (c != '\'')
+            {
+                capitalizeNext = false;
+            }
+        }
+        return new string(chars);
     }
 }

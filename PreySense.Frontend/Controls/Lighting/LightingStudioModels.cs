@@ -112,13 +112,14 @@ public static class LightingCategoryIds
     public const string Celebrations = "Celebrations";
     public const string Handy = "Handy";
     public const string Music = "Music";
+    public const string Screen = "Screen";
     public const string Typing = "Typing";
     public const string Keyboard = "Built into the keyboard";
 
     public static IReadOnlyList<string> Order { get; } =
     [
         Basic, Animated, Ambient, Patterns, Nature, Space, Retro, SciFi,
-        Celebrations, Handy, Music, Typing, Keyboard
+        Celebrations, Handy, Music, Screen, Typing, Keyboard
     ];
 
     public static string CategoryResourceKey(string category) => category switch
@@ -134,6 +135,7 @@ public static class LightingCategoryIds
         Celebrations => "Lighting_Cat_Celebrations",
         Handy => "Lighting_Cat_Handy",
         Music => "Lighting_Cat_Music",
+        Screen => "Lighting_Cat_Screen",
         Typing => "Lighting_Cat_Typing",
         Keyboard => "Lighting_Cat_Keyboard",
         _ => "Lighting_Cat_Basic"
@@ -152,6 +154,7 @@ public static class LightingCategoryIds
         Celebrations => "Lighting_CatDesc_Celebrations",
         Handy => "Lighting_CatDesc_Handy",
         Music => "Lighting_CatDesc_Music",
+        Screen => "Lighting_CatDesc_Screen",
         Typing => "Lighting_CatDesc_Typing",
         Keyboard => "Lighting_CatDesc_Keyboard",
         _ => "Lighting_CatDesc_Basic"
@@ -454,10 +457,37 @@ public sealed record LightingEffectDescriptor(
     bool SupportsDirection = false,
     bool SupportsSpeed = true,
     bool SupportsZoneMode = true,
-    bool SupportsPerKeyMode = true)
+    bool SupportsPerKeyMode = true,
+    bool SupportsAutoColor = false,
+    int PaletteColorCount = 0)
 {
-    public string DisplayName => PreySense.Frontend.Services.LightingEffectLocalization.GetDisplayName(Id, DefaultName);
-    public override string ToString() => DisplayName;
+    public int ColorCount => PaletteColorCount > 0 ? PaletteColorCount : (UsesColor ? 1 : 0) + (UsesColor2 ? 1 : 0);
+
+    public string LocalizedName =>
+        !string.IsNullOrEmpty(LocalizationKey)
+            ? Services.LocalizationService.Get(LocalizationKey)
+            : DefaultName;
+
+    public bool MatchesSearch(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return true;
+
+        if (LocalizedName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || DefaultName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string catName = Services.LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(Category));
+        return catName.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool CanEditAsAnimation =>
+        !IsHardwareEffect && !UsesAudio && !UsesKeys && Category != LightingCategoryIds.Screen
+        && Id is not ("mode" or "static" or "custom" or "animation");
+
+    public override string ToString() => LocalizedName;
 }
 
 /// <summary>Live effect studio parameters pushed between UI controls and the lighting host.</summary>
@@ -465,11 +495,18 @@ public sealed class LightingStudioSettings
 {
     public LightingRgb Color { get; set; } = LightingRgb.PredatorTeal;
     public LightingRgb Color2 { get; set; } = LightingRgb.SecondaryPink;
+    public LightingRgb Color3 { get; set; } = new(140, 0, 255);
+    public LightingRgb Color4 { get; set; } = new(0, 255, 60);
     public double Speed { get; set; } = 1.0;
     public bool AutoColor { get; set; }
     public int Brightness { get; set; } = 100;
     public string ActiveEffectId { get; set; } = "mode";
     public string? OverlayEffectId { get; set; }
+    public LightingRgb OverlayColor { get; set; } = LightingRgb.SecondaryPink;
+    public LightingRgb OverlayColor2 { get; set; } = LightingRgb.PredatorTeal;
+    public LightingRgb OverlayColor3 { get; set; } = new(140, 0, 255);
+    public LightingRgb OverlayColor4 { get; set; } = new(0, 255, 60);
+    public bool OverlayAutoColor { get; set; }
     public bool DemoAudioEnabled { get; set; }
 }
 
@@ -494,6 +531,7 @@ public interface ILightingEditorHost
     void SetPaintedCell(int cell, LightingRgb color);
     void FillPainted(LightingRgb color);
     void CopyLatestFrame(Span<LightingRgb> destination);
+    void SetLivePreviewDemand(object owner, bool active) { }
     void RenderEffectPreview(string effectId, double timeSeconds, double deltaSeconds,
         LightingStudioSettings settings, bool demoAudio, IReadOnlyList<int> keyPresses,
         Span<LightingRgb> destination, object? state = null);
@@ -514,7 +552,10 @@ public interface ILightingEditorHost
     LightingAnimationData ImportAnimation(string filePath);
     void ExportAnimation(LightingAnimationData animation, string filePath);
     LightingAnimationData? CreateStarterAnimation(string starterKey, LightingRgb brushColor);
+    LightingAnimationData? CreateEffectAnimation(string effectId, LightingKeyboardTopology topology,
+        LightingStudioSettings settings, double durationSeconds) => null;
     void ActivateAnimation(LightingAnimationData? animation, int pinnedFrame = -1, bool fromStart = false);
+    bool IsLiveAnimationEngineActive => false;
     int ActiveAnimationFrameIndex => -1;
     IReadOnlyList<string> StarterNames { get; }
 }

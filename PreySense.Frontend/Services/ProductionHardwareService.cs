@@ -18,6 +18,8 @@ namespace PreySense.Frontend.Services
     public sealed class ProductionHardwareService : IHardwareService, ITelemetrySources, IExtendedLightingHardware, IDisposable
     {
         private readonly WmiController _wmi;
+        private readonly EtronFanAdapter _etron;
+        private readonly CompalFanBoost _romBoost;
         private readonly DirectEcFanBoostController _directEcFanBoost;
         private readonly ZpcFirmwareFanController _zpcFirmwareFans;
         private readonly DiscoveryFirmwareFanController _discoveryFirmwareFans;
@@ -77,12 +79,15 @@ namespace PreySense.Frontend.Services
             _zpcAdapter = new ZpcFanAdapter(_zpcFirmwareFans);
             _discoveryAdapter = new DiscoveryFanAdapter(
                 _discoveryFirmwareFans, tryGetPowerModeTuple, () => _discoveryQualifiedBackend = CpuDriverRuntime.Backend);
+            _romBoost = new CompalFanBoost(_wmi);
+            _etron = new EtronFanAdapter(() => CpuDriverRuntime.InitializedBackend, _wmi, TryGetPowerMode);
             _directEcFanBoost = new DirectEcFanBoostController(
                 () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
                 _wmi);
             _lightingEngine = new Lazy<UnifiedLightingEngine>(() =>
             {
                 var engine = new UnifiedLightingEngine(
+                    enableScreenCapture: true,
                     keySourceFactory: static () => new PreySenseKeyPressSource(),
                     idleDurationMsProvider: static () => unchecked((uint)Environment.TickCount - KeyboardActivity.LastKeyTick));
                 engine.IdleTimeoutSeconds = _kbdTimeoutSeconds;
@@ -90,7 +95,7 @@ namespace PreySense.Frontend.Services
                 return engine;
             }, true);
             KeyboardActivity.KeyDown += OnUserKeyDownForLightingIdle;
-            _builtInKeyboardWatcher = new BuiltInKeyboardWatcher();
+            KeyboardActivity.BuiltInKeyDownDetails += OnBuiltInKeyDownWithScan;
             // Force attach before any WMI lighting path can lazy-create a second engine.
             _ = LightingEngine;
             // Probe hardwired lighting capabilities asynchronously without blocking startup or instantiating UI.
@@ -104,9 +109,16 @@ namespace PreySense.Frontend.Services
         private bool _cycleEcThermalResolved;
         private (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC, int? EffectiveThermalLimitC) _cyclePackageThermal;
         private bool _cyclePackageThermalResolved;
+        private int? _cycleWmiCpuTemp;
+        private bool _cycleWmiCpuTempResolved;
+        private readonly object _powerInletLock = new();
         private PreySense.Core.Hardware.EcPowerInletTelemetry? _latestPowerInlet;
 
-        internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet => _latestPowerInlet;
+        internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet
+        {
+            get { lock (_powerInletLock) return _latestPowerInlet; }
+        }
+
         internal PreySense.Core.Hardware.EcPowerInletTelemetry? ReadPowerInletTelemetry()
         {
             var next = PreySense.Core.Hardware.EcDiagnosticsReader.TryReadPowerInletTelemetry(
@@ -116,7 +128,8 @@ namespace PreySense.Frontend.Services
                 && telemetry.Supported
                 ? telemetry
                 : (PreySense.Core.Hardware.EcPowerInletTelemetry?)null;
-            _latestPowerInlet = next;
+            lock (_powerInletLock)
+                _latestPowerInlet = next;
             return next;
         }
 
@@ -127,6 +140,8 @@ namespace PreySense.Frontend.Services
             _cycleEcThermalResolved = false;
             _cyclePackageThermal = default;
             _cyclePackageThermalResolved = false;
+            _cycleWmiCpuTemp = null;
+            _cycleWmiCpuTempResolved = false;
             if ((requested & TelemetryMetrics.BatteryPower) != 0)
                 _ = ReadPowerInletTelemetry();
             var snapshot = TelemetryCollector.Read(requested, this, fanOnly);
@@ -181,11 +196,25 @@ namespace PreySense.Frontend.Services
         (int? Temperature, ulong? ThrottleReasons) ITelemetrySources.ReadCpuThermal(bool temperature, bool throttleReasons) =>
             ReadCpuThermal(temperature, throttleReasons);
 
+        private int? GetCycleWmiCpuTemperature()
+        {
+            if (_cycleWmiCpuTempResolved)
+                return _cycleWmiCpuTemp;
+
+            _cycleWmiCpuTempResolved = true;
+            int wmiTemp = _wmi.ReadThermalSensors(includeTemperatures: true, readCpuRpm: false, readGpuRpm: false).CpuTemp;
+            _cycleWmiCpuTemp = wmiTemp > 0 ? wmiTemp : null;
+            return _cycleWmiCpuTemp;
+        }
+
         private (int? Temperature, ulong? ThrottleReasons) ReadCpuThermal(bool temperature, bool throttleReasons)
         {
             var package = GetCyclePackageThermal();
             int? temperatureC = temperature
-                ? package.TemperatureC ?? GetCycleEcThermal()?.CpuTempC
+                ? PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferCpuTemperature(
+                    package.TemperatureC is null ? GetCycleEcThermal() : null,
+                    package.TemperatureC,
+                    GetCycleWmiCpuTemperature)
                 : null;
             return (temperatureC, throttleReasons ? package.ThrottleReasons : null);
         }
@@ -275,7 +304,8 @@ namespace PreySense.Frontend.Services
 
             // D0 can persist during automatic display return. Use qualified EC
             // temperature first; preserve essential Software fan telemetry if EC temperature is unavailable.
-            if (DeferNvidiaTelemetry?.Invoke(displayPower) == true)
+            bool deferred = DeferNvidiaTelemetry?.Invoke(displayPower) == true;
+            if (deferred)
             {
                 bool needsGpuTemperature = (metrics & TelemetryMetrics.GpuTemperature) != 0;
                 if (needsGpuTemperature && readFallbackEcTemperature() is int ecTemp and > 0)
@@ -296,7 +326,8 @@ namespace PreySense.Frontend.Services
             // Confirmed awake (D0): prefer native NVIDIA GPU temperature, then fall back to EC
             // only if native temperature is unavailable and the GPU is not intentionally idle-suppressed.
             var native = readNativeMetrics(metrics);
-            if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
+            // During display return the EC was already sampled before the native fallback.
+            if (!deferred && (metrics & TelemetryMetrics.GpuTemperature) != 0 &&
                 native.Temperature is not (> 0 and <= 125) &&
                 native.SensorSupply != GpuSensorSupply.IdleSuppressed &&
                 readFallbackEcTemperature() is int fallbackGtmp and > 0)
@@ -422,7 +453,9 @@ namespace PreySense.Frontend.Services
         public bool HasSingleNvidiaDisplayAdapter() => DeviceHelper.HasSingleNvidiaDisplayAdapter();
         public bool SetNvidiaDisplayEnabled(bool enabled) => DeviceHelper.SetNvidiaDisplayEnabled(enabled);
 
-        public bool SetPowerMode(byte mode)
+        public bool SetPowerMode(byte mode) => TrySetConfirmedPowerMode(mode);
+
+        public bool TrySetConfirmedPowerMode(byte mode)
         {
             if (!_wmi.SetPowerMode(mode)) return false;
             long deadline = Environment.TickCount64 + AcerOperatingModeTiming.TransitionMilliseconds;
@@ -464,15 +497,38 @@ namespace PreySense.Frontend.Services
 
         public bool SetFanMode(byte cpuMode, byte gpuMode)
         {
-            return _wmi.SetFanModesWmi(cpuMode, gpuMode);
+            if (cpuMode != gpuMode)
+                return _wmi.SetFanModesWmi(cpuMode, gpuMode);
+            if (!_wmi.SetFanControl(cpuMode)) return false;
+            if (cpuMode != 0 || !(_etron.IsAvailable || _romBoost.IsAvailable) || _wmi.BothFansReadBackAuto()) return true;
+            _wmi.InvalidateFanTargets();
+            return false;
         }
 
         private readonly object _compassEcGate = new();
         private PreySense.Core.Hardware.PreySenseDriverBackend? _cachedCompassBackend;
         private bool? _cachedCompassSupport;
-        private string _activeFanBoostTransport = "WMI Boost";
+        private string _activeFanBoostTransport = "Inactive";
 
-        public bool IsDirectEcBoostSupported => _directEcFanBoost.IsDirectEcBoostSupported;
+        public bool SupportsManualFanBoost => _wmi.IsWmiFanBoostSupported;
+
+        public bool SetManualFanBoost(byte cpu, byte gpu)
+        {
+            if (cpu > 100 || gpu > 100 || !SupportsManualFanBoost) return false;
+            _activeFanBoostTransport = "Manual WMI Boost";
+            return _wmi.SetFanControlWmi(2, cpu, gpu);
+        }
+
+        public bool TryQualifyRomBoost() => _romBoost.TryQualify(CpuDriverRuntime.Backend);
+        public CompalFanCurve? GetRomFanCurve(byte mode) => _romBoost.GetCurve(mode);
+
+        public bool IsDirectEcBoostSupported => _etron.IsAvailable || _romBoost.IsAvailable || _directEcFanBoost.IsDirectEcBoostSupported;
+
+        public bool TrySetFactoryBoost(byte mode, int group, byte cpu, byte gpu)
+        {
+            _activeFanBoostTransport = "Direct EC Boost (ERAM)";
+            return _romBoost.IsAvailable ? _romBoost.TrySetBoost(cpu, gpu) : _etron.TrySetBoost(mode, group, cpu, gpu);
+        }
 
         public string ActiveFanBoostTransport => _activeFanBoostTransport;
         public long WmiFanSpeedCallCount => _wmi.WmiFanSpeedCallCount;
@@ -480,6 +536,7 @@ namespace PreySense.Frontend.Services
 
         public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage)
         {
+            if (_etron.IsAvailable || _romBoost.IsAvailable) return false;
             bool ok = _directEcFanBoost.SetFanSpeeds(cpuPercentage, gpuPercentage);
             _activeFanBoostTransport = _directEcFanBoost.ActiveTransport;
             return ok;
@@ -508,16 +565,21 @@ namespace PreySense.Frontend.Services
                     bool supported = PreySense.Mode.CompassFanController.IsSupportedHardware(
                         backend, _wmi.GetSystemIdentity(), out _);
                     _cachedCompassBackend = backend;
-                    _cachedCompassSupport = supported ? true : null;
+                    _cachedCompassSupport = supported;
                     return supported;
                 }
             }
         }
 
         public bool IsNativeFanTableSupported =>
-            FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Discovery
-                ? _discoveryQualifiedBackend is { IsInitialized: true } && ReferenceEquals(_discoveryQualifiedBackend, CpuDriverRuntime.InitializedBackend)
-                : IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
+            FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family switch
+            {
+                FanFamilyId.Etron => false,
+                FanFamilyId.Discovery => _discoveryQualifiedBackend is { IsInitialized: true } &&
+                    ReferenceEquals(_discoveryQualifiedBackend, CpuDriverRuntime.InitializedBackend),
+                _ when _romBoost.IsAvailable => false,
+                _ => IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport()
+            };
         public bool IsZpcFirmwareFanTableSupported =>
             FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Zpc;
         public bool CheckZpcSoftwareTableOwnership() => _zpcFirmwareFans.CheckSoftwareTableOwnership();
@@ -540,6 +602,7 @@ namespace PreySense.Frontend.Services
 
         private IFanHardwareAdapter GetFanAdapter(FanFamilyId? family) => family switch
         {
+            FanFamilyId.Etron => _etron,
             FanFamilyId.Discovery => _discoveryAdapter,
             FanFamilyId.Zpc => _zpcAdapter,
             FanFamilyId.Compass => _compassAdapter,
@@ -581,6 +644,8 @@ namespace PreySense.Frontend.Services
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
             if (backend is null || !backend.IsInitialized)
                 return false;
+            if (FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Etron)
+                return _etron.TryQualify(out variantBit, out sourceDetail);
             if (DiscoveryFanReference.Matches(_wmi.GetSystemIdentity()))
             {
                 if (TryGetPowerMode(out byte mode) && _discoveryFirmwareFans.TryGetFactory(mode, out var factory) && factory is not null)
@@ -720,41 +785,134 @@ namespace PreySense.Frontend.Services
             var sinks = _wmi.CreateLightingSinks();
             var engine = LightingEngine;
             engine.ReplaceSinks(sinks);
-            SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting);
+            SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.ConfigurationService.Instance.GetLightingSettings());
         }
 
-        internal void SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.LightingConfig lighting)
+        internal void SetAuxiliarySinkExternal(string deviceId)
         {
-            if (!_lightingEngine.IsValueCreated) return;
+            if (_disposed || !_lightingEngine.IsValueCreated) return;
+            LightingEngine.SetSinkConfig(deviceId, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.External });
+        }
+
+        internal void SyncAuxiliarySinkConfigs(
+            PreySense.Core.Configuration.LightingConfig lighting,
+            PreySense.Core.Configuration.KeyboardLightingConfig? keyboardOverride = null)
+        {
+            var effectiveKeyboard = keyboardOverride ?? lighting.Keyboard;
+            bool anyIndependentSoftware = lighting.Devices.Values.Any(d =>
+                d.Enabled && !d.SyncWithKeyboard && !string.IsNullOrWhiteSpace(d.SoftwareEffectId)
+                && PreySense.Lighting.Effects.Find(d.SoftwareEffectId) is not null);
+            if (!_lightingEngine.IsValueCreated && !anyIndependentSoftware) return;
+
             var engine = LightingEngine;
-            bool coverEnabled = lighting.Cover.Mode == 4
+            if (engine.Sinks.Count == 0 && anyIndependentSoftware)
+                engine.ReplaceSinks(_wmi.CreateLightingSinks());
+
+            bool keyboardEnabled = effectiveKeyboard.Enabled;
+            bool keyboardSoftware = keyboardEnabled
+                && ViewModels.MainViewModel.IsSoftwareEffectTag(effectiveKeyboard.EffectTag);
+            bool coverEnabled = keyboardEnabled && (lighting.Cover.Mode == 4
                 ? lighting.ModeBrightness > 0
-                : (lighting.Cover.Mode != 0 && lighting.Cover.Enabled);
+                : (lighting.Cover.Mode != 0 && lighting.Cover.Enabled));
             bool coverSync = coverEnabled && lighting.Cover.SyncWithKeyboard;
+
+            bool needEngineRunning = keyboardSoftware;
             foreach (var sink in engine.Sinks)
             {
                 if (sink.Kind is LightingSinkKind.PerKeyKeyboard or LightingSinkKind.ZoneKeyboard)
                 {
-                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard });
+                    var kbMode = !keyboardEnabled
+                        ? LightingSinkSyncMode.Off
+                        : keyboardSoftware
+                            ? LightingSinkSyncMode.SyncWithKeyboard
+                            : LightingSinkSyncMode.External;
+                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig { SyncMode = kbMode });
                     continue;
                 }
 
-                bool sync = sink.Kind switch
+                if (sink.Kind == LightingSinkKind.LightBar
+                    && lighting.Devices.TryGetValue(sink.DeviceId, out var lDev))
                 {
-                    LightingSinkKind.CoverLogo => coverSync
+                    if (lDev.Enabled && !lDev.SyncWithKeyboard
+                        && !string.IsNullOrWhiteSpace(lDev.SoftwareEffectId)
+                        && PreySense.Lighting.Effects.Find(lDev.SoftwareEffectId) is { } barEffect)
+                    {
+                        needEngineRunning = true;
+                        var existingCfg = engine.GetSinkConfig(sink.DeviceId);
+                        var effectInstance = existingCfg.SyncMode == LightingSinkSyncMode.IndependentSoftwareEffect
+                            && existingCfg.SoftwareEffect is { } curFx
+                            && string.Equals(curFx.Id, barEffect.Id, StringComparison.OrdinalIgnoreCase)
+                            ? curFx
+                            : (PreySense.Lighting.Effects.CreateCopy(barEffect) ?? barEffect);
+                        double speedMultiplier = Math.Clamp(0.2 + (Math.Clamp(lDev.Speed, 0, 100) / 100.0) * 2.8, 0.1, 4.0);
+                        var fxSettings = new PreySense.Lighting.EffectSettings
+                        {
+                            Color = ParseEngineRgb(lDev.ColorHex, PreySense.Lighting.Rgb.PredatorTeal),
+                            Color2 = ParseEngineRgb(lDev.SecondaryColorHex, new(255, 0, 128)),
+                            Color3 = ParseEngineRgb(lDev.ThirdColorHex, new(140, 0, 255)),
+                            Color4 = ParseEngineRgb(lDev.FourthColorHex, new(0, 255, 60)),
+                            Speed = speedMultiplier,
+                            AutoColor = lDev.AutoColor,
+                            ZoneCount = Math.Clamp(sink.LedCount, 1, 16),
+                        };
+                        engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig
+                        {
+                            SyncMode = LightingSinkSyncMode.IndependentSoftwareEffect,
+                            BrightnessPercent = Math.Clamp(lDev.Brightness, 0, 100),
+                            SoftwareEffect = effectInstance,
+                            SoftwareEffectSettings = fxSettings,
+                        });
+                        continue;
+                    }
+
+                    bool barSync = lDev.Enabled && lDev.SyncWithKeyboard && keyboardEnabled && keyboardSoftware;
+                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig
+                    {
+                        SyncMode = barSync ? LightingSinkSyncMode.SyncWithKeyboard : LightingSinkSyncMode.External
+                    });
+                    continue;
+                }
+
+                bool isLegacyOrHidCover = string.Equals(sink.DeviceId, "legacy-cover-logo", StringComparison.Ordinal)
+                    || sink.DeviceId.EndsWith("-83", StringComparison.OrdinalIgnoreCase);
+                bool sync = keyboardEnabled && keyboardSoftware && (sink.Kind switch
+                {
+                    LightingSinkKind.CoverLogo => (isLegacyOrHidCover && coverSync)
                         || (lighting.Devices.TryGetValue(sink.DeviceId, out var cDev) && cDev.Enabled && cDev.SyncWithKeyboard),
                     LightingSinkKind.ModeKey => lighting.Devices.TryGetValue(sink.DeviceId, out var mDev) && mDev.Enabled && mDev.SyncWithKeyboard,
-                    LightingSinkKind.LightBar => lighting.Devices.TryGetValue(sink.DeviceId, out var lDev) && lDev.Enabled && lDev.SyncWithKeyboard,
                     _ => false,
-                };
+                });
                 engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig
                 {
                     SyncMode = sync ? LightingSinkSyncMode.SyncWithKeyboard : LightingSinkSyncMode.External
                 });
             }
+
+            if (needEngineRunning)
+                engine.Start();
+            else if (engine.IsRunning && !engine.HasIndependentSoftwareSinks && !keyboardSoftware)
+                engine.Stop();
         }
 
-        private readonly BuiltInKeyboardWatcher _builtInKeyboardWatcher;
+        private static PreySense.Lighting.Rgb ParseEngineRgb(string? hex, PreySense.Lighting.Rgb fallback) =>
+            PreySense.Lighting.Rgb.TryParse(hex, out var parsed) ? parsed : fallback;
+
+        private void StopKeyboardEngineSinks()
+        {
+            if (!_lightingEngine.IsValueCreated) return;
+            var engine = LightingEngine;
+            foreach (var sink in engine.Sinks)
+            {
+                if (sink.Kind is LightingSinkKind.PerKeyKeyboard or LightingSinkKind.ZoneKeyboard
+                    || engine.GetSinkConfig(sink.DeviceId).SyncMode == LightingSinkSyncMode.SyncWithKeyboard)
+                {
+                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.External });
+                }
+            }
+            if (!engine.HasIndependentSoftwareSinks)
+                engine.Stop();
+        }
+
         private readonly object _coverLogoIdleLock = new();
         private string? _lastCoverLogoDeviceId;
         private PreySense.Core.Configuration.DeviceLightingConfig? _lastCoverLogoSettings;
@@ -830,7 +988,24 @@ namespace PreySense.Frontend.Services
             WakeCoverLogoFromIdle();
         }
 
+        private void OnBuiltInKeyDownWithScan(uint scanCode, bool extended, uint vkCode)
+        {
+            if (!_lightingEngine.IsValueCreated) return;
+            WakeLightingWithKey(_lightingEngine.Value, scanCode, extended, vkCode);
+        }
+
+        internal static void WakeLightingWithKey(UnifiedLightingEngine engine, uint scanCode, bool extended, uint vkCode)
+        {
+            if (engine.TryWakeFromInput()
+                && engine.NeedsKeys
+                && PreySense.Lighting.Layout.ScanCodes.CellFor((int)scanCode, extended, vkCode) is int cell)
+            {
+                engine.NotifyKeyPress(cell);
+            }
+        }
+
         public bool IsRgbAvailable => _lightingDiscoveryCompleted ? _isRgbAvailable : (_wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasKeyboard);
+        public bool RequiresDisplayWakeLightingRecovery => _wmi.OemLighting.RequiresDisplayWakeRecovery;
         public System.Collections.Generic.IReadOnlyList<LightingDeviceInfo> DiscoverLightingDevices(bool refresh = false) =>
             _wmi.OemLighting.Discover(refresh: refresh);
         public int? TryGetLightingDeviceBrightness(string deviceId) =>
@@ -838,7 +1013,7 @@ namespace PreySense.Frontend.Services
         public void ApplyLightingDevice(string deviceId, PreySense.Core.Configuration.DeviceLightingConfig settings)
         {
             if (_wmi.OemLighting.Discover().Any(d => d.Id == deviceId && d.Kind == "Keyboard") && _lightingEngine.IsValueCreated)
-                LightingEngine.Stop();
+                StopKeyboardEngineSinks();
             if (IsCoverLogoDevice(deviceId))
             {
                 lock (_coverLogoIdleLock)
@@ -858,13 +1033,13 @@ namespace PreySense.Frontend.Services
 
         public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4, byte brightness)
         {
-            LightingEngine.Stop();
+            StopKeyboardEngineSinks();
             _wmi.SetZoneColors([z1, z2, z3, z4], brightness);
         }
 
         public void SetRgbHardwareEffect(int mode, byte r, byte g, byte b, byte brightness, byte speed, byte direction)
         {
-            LightingEngine.Stop();
+            StopKeyboardEngineSinks();
             _wmi.SetRgbMode(mode, r, g, b, brightness, speed, direction);
         }
 
@@ -931,7 +1106,7 @@ namespace PreySense.Frontend.Services
         {
             _disposed = true;
             KeyboardActivity.KeyDown -= OnUserKeyDownForLightingIdle;
-            _builtInKeyboardWatcher.Dispose();
+            KeyboardActivity.BuiltInKeyDownDetails -= OnBuiltInKeyDownWithScan;
             lock (_coverLogoIdleLock)
             {
                 _coverLogoIdleTimer?.Dispose();

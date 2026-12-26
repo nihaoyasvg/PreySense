@@ -55,6 +55,10 @@ namespace PreySense.Core.Services
         byte CurrentPowerMode { get; }
         bool TryGetPowerMode(out byte mode) { mode = CurrentPowerMode; return true; }
         bool SetPowerMode(byte mode);
+        // A successful request alone is insufficient for mode-specific tuning.
+        // Services that already wait for live readback can return that result directly.
+        bool TrySetConfirmedPowerMode(byte mode) =>
+            SetPowerMode(mode) && TryGetPowerMode(out byte actual) && actual == mode;
         event EventHandler<byte>? PowerModeChanged;
         IReadOnlyList<byte> GetSupportedPowerModes() => ProfileManager.AllModes;
         bool IsPowerModeSupported(byte mode) => GetSupportedPowerModes().Contains(mode);
@@ -62,6 +66,7 @@ namespace PreySense.Core.Services
         // Fan Control
         bool SetFanMode(byte cpuMode, byte gpuMode);
         bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage);
+        bool TrySetFactoryBoost(byte mode, int group, byte cpu, byte gpu) => false;
         void InvalidateFanTargets() { }
         FanReferenceIdentity GetFanReferenceIdentity() => new(null, null, null);
         bool IsCoolBoostSupported => false;
@@ -91,6 +96,10 @@ namespace PreySense.Core.Services
             return false;
         }
         bool IsDirectEcBoostSupported => false;
+        bool SupportsManualFanBoost => false;
+        bool SetManualFanBoost(byte cpu, byte gpu) => false;
+        bool TryQualifyRomBoost() => false;
+        CompalFanCurve? GetRomFanCurve(byte mode) => null;
         string ActiveFanBoostTransport => "WMI Boost";
         long WmiFanSpeedCallCount => 0;
         long DirectEcBoostCallCount => 0;
@@ -162,6 +171,7 @@ namespace PreySense.Core.Services
 
         // RGB Keyboard Lighting
         bool IsRgbAvailable => true;
+        bool RequiresDisplayWakeLightingRecovery => false;
         CapabilitySupportState KeyboardLightingCapabilityState => IsRgbAvailable ? CapabilitySupportState.Supported : CapabilitySupportState.Unsupported;
         RuntimeCapabilityDescriptor KeyboardLightingCapability => KeyboardLightingCapabilityState.ToRuntimeCapability(reason: null);
         IReadOnlyList<LightingDeviceInfo> CachedLightingDevices => Array.Empty<LightingDeviceInfo>();
