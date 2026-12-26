@@ -8,9 +8,17 @@
 
 <a href="#english">English</a> · <a href="#简体中文">简体中文</a> · <a href="https://github.com/nihaoyasvg/PreySense/releases">Releases</a>
 
+[Latest release](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fnihaoyasvg%2FPreySense%2Freleases%2Flatest)
+
+[License](https://www.google.com/search?q=LICENSE)
+
+<img src="pics/Dashboard.png" alt="PreySense PHN16-72 Custom Edition" width="680">
+
 </div>
 
 <a id="english"></a>
+
+# English
 
 ## About This Fork & AI Co-Design
 
@@ -47,7 +55,7 @@ This fork is specifically tuned and tested for the **Acer Predator Helios Neo 16
 | **Window Stacking & Dragging** | Forced `Topmost`, click-outside auto-hide flyout behavior, and strict monitor-edge clamping | **Standard desktop window behavior**: `Topmost` removed so other apps can cover it normally, and screen-edge clamping relaxed for partial off-screen dragging |
 | **Language Support** | Multi-language selector inside Settings | Streamlined **English (`en-US`) & Simplified Chinese (`zh-CN`)** with an instant, stutter-free **`EN / 中文` toggle in the top-right title bar** |
 | **Fan Controls** | Unified Auto / Max / Custom | Adds **independent Left (CPU) / Right (GPU) Auto & Max buttons**, **Quiet / Eco Auto safety lock with notice banner**, while keeping `v3.4.8` PHN16-72 ROM-boosted Custom curves |
-| **Update Checking** | Checks upstream daily | Defaults to **Never**; 3-button Settings footer (**Upstream Update** \| **Custom Update** \| **Quit PreySense**) with an unread green indicator dot that auto-dismisses on visit |
+| **Update Checking** | Checks upstream daily | Defaults to **Never**; 3-button Settings footer (**Upstream Update** |
 
 ## Key New Features & Technical Improvements
 
@@ -100,7 +108,7 @@ All findings below were measured directly on a physical **PHN16-72 (`BIOS V1.16`
 
 > The limitations below are dictated by motherboard EC firmware design or removed Acer services rather than software bugs:
 
-- **Custom Fan Curves on Compal 8051 EC (PHN16-72) Are Above-Factory Only**: Because the thermal fan table is stored in read-only EC ROM (`MOVC A, @A+DPTR`), `v3.4.8+` custom curves can boost fan speed **above** the factory ROM baseline (in Balanced / Performance / Turbo when run as Administrator), but cannot force speeds below the EC's built-in minimum curve.
+- **Custom Fan Curves on Compal 8051 EC (PHN16-72) Are Above-Factory Only**: Because the thermal fan table is stored in read-only EC ROM (`MOVC A, @A+DPTR`), `v3.4.8+` custom curves can boost fan speed **above** the factory ROM baseline (requires **BIOS V1.20 / EC 1.15** and Administrator privileges; older EC revisions such as `EC 1.14` safely fall back to manual 0%–100% fan boost sliders), but cannot force speeds below the EC's built-in minimum curve.
 - **Quiet Mode RPM Without Acer Services (PHN16-72)**: Without official `PSAgentSvc`, the Compal EC stays on its default ROM baseline (`~2027 / 1785 RPM` at ≥40°C, `0 RPM` below ~40°C) instead of switching to the factory `1863 / 1470 RPM` Quiet curve.
 - **No Rear Cover Logo Control After Uninstalling Official PredatorSense**: `AcerECLogoLED Device` relies on Acer's `AcerLightingService`. If official PredatorSense is fully uninstalled, only the 4-zone keyboard RGB remains controllable.
 - **No Per-Key RGB Support**: Intended for 4-zone RGB keyboards on PHN16-72.
@@ -122,6 +130,8 @@ powershell -ExecutionPolicy Bypass -File .\tools\Prepare-ReleaseAssets.ps1
 ```
 
 <a id="简体中文"></a>
+
+# 简体中文
 
 ## 关于本分支与 AI 协同设计
 
@@ -158,7 +168,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\Prepare-ReleaseAssets.ps1
 | **窗口层级与拖动** | 强制置顶（`Topmost`）、点击窗口外部自动隐藏，且被严格锁死在屏幕边界内无法拖出 | **常规桌面窗口体验**：取消强制置顶，其他软件可正常覆盖在它上面；解除屏幕边缘限制，支持像系统文件夹一样拖到屏幕边缘外只露出一半 |
 | **语言支持** | 设置页内多语种下拉切换 | 精简保留 **简体中文（`zh-CN`）与英文（`en-US`）双语**，并在**标题栏右上角提供一键 `EN / 中文` 无卡顿实时切换** |
 | **风扇控制** | 统一自动 / 最大 / 自定义 | 在保留 `v3.4.8` PHN16-72 自定义曲线的基础上，新增**独立左（CPU）/ 右（GPU）自动与最大切换**，以及**安静/节能模式自动锁定与提示条** |
-| **检查更新机制** | 每日自动检查原作者更新 | 默认改为 **从不（Never）**；设置页底部三按钮（**原作者更新** \| **本项目更新** \| **退出 PreySense**），带未读绿点提示且点开即消 |
+| **检查更新机制** | 每日自动检查原作者更新 | 默认改为 **从不（Never）**；设置页底部三按钮（**原作者更新** |
 
 ## 核心新增功能与技术改进
 
@@ -211,7 +221,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\Prepare-ReleaseAssets.ps1
 
 > 以下限制来源于主板 EC 固件设计或卸载原厂服务后的系统依赖，并非软件 Bug：
 
-- **仁宝 8051 EC 主板（PHN16-72）自定义曲线仅支持“高于原厂基线”的提速**：温控风扇表写死在主板只读 EC ROM（`MOVC A, @A+DPTR`）中，`v3.4.8+` 可在管理员权限下于平衡 / 性能 / 极速模式拉高自定义转速曲线，但无法将转速压低至 EC 默认底线以下。
+- **仁宝 8051 EC 主板（PHN16-72）自定义曲线仅支持“高于原厂基线”的提速**：温控风扇表写死在主板只读 EC ROM（`MOVC A, @A+DPTR`）中，`v3.4.8+` 需升级至 **BIOS V1.20 / EC 1.15** 并以管理员权限运行才会在平衡 / 性能 / 极速模式解锁曲线图（`EC 1.14` 等旧固件会出于安全自动回退为 0%–100% 手动提速滑块），但无法将转速压低至 EC 默认底线以下。
 - **完全卸载原厂服务后，PHN16-72 安静模式转速高于原厂**：缺少官方 `PSAgentSvc` 时，仁宝 EC 会维持默认 ROM 基线曲线（≥40°C 约 `2027 / 1785 RPM`，<40°C 自动 `0 RPM` 停转），而非原厂安静档的 `1863 / 1470 RPM`。
 - **彻底卸载原厂 PredatorSense 后无顶盖 Logo 灯控制**：`AcerECLogoLED Device` 依赖原厂 `AcerLightingService`；若已彻底卸载原厂套件，仅保留四分区键盘 RGB 控制。
 - **不支持单键独立 RGB（Per-Key RGB）**：仅面向 PHN16-72 四分区 RGB 键盘设计。
