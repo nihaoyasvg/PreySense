@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="PreySense.Frontend/appicon.ico" alt="PreySense PHN16-72 Edition" width="76" height="76">
+
 # PreySense Custom Edition (`v3.4.8.1`)
 
 **A lightweight, native alternative to Acer PredatorSense — customized and tuned for Acer Predator Helios Neo 16 (`PHN16-72`), based on upstream `PreySense v3.4.8`.**

@@ -264,7 +264,8 @@ namespace PreySense
             _forceEnumerate = true;
             _nextEnumerateTicks = 0;
         }
-        }
+
+
 
         #endregion
 
