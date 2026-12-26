@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="pics/Dashboard.png" alt="PreySense Custom Edition" width="680">
+
 <img src="PreySense.Frontend/appicon.ico" alt="PreySense PHN16-72 Edition" width="76" height="76">
 
 # PreySense Custom Edition (`v3.4.8.1`)
