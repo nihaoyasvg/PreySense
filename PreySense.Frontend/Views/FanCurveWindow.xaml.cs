@@ -756,7 +756,7 @@ public partial class FanCurveWindow : UserControl
             _applying = true;
             try
             {
-                await vm.ApplyFanProfileAsync(mode, copy);
+                await System.Threading.Tasks.Task.Run(() => vm.SaveFanProfile(mode, copy)); _drafts.Remove(mode); if (mode == vm.ActivePowerMode) await vm.ApplyFanProfileAsync();
             }
             finally { _applying = false; }
         }

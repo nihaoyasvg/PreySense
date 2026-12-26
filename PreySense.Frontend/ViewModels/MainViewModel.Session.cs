@@ -75,6 +75,7 @@ namespace PreySense.Frontend.ViewModels
                 _exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? ActivePowerMode,
                 IsAutoRefreshRateEnabled,
                 IsBatteryLimitEnabled,
+                IsGpuModeDisabledOnBattery,
                 ProfileManager.SourceProfileMode(AcPowerModeIndex),
                 ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex));
 
@@ -99,7 +100,7 @@ namespace PreySense.Frontend.ViewModels
                 if (_sessionPersistenceClosed)
                     return;
                 _sessionPersistChain = _sessionPersistChain.ContinueWith(
-                    _ => PersistSessionSettingsSnapshot(activeMode, autoRefresh, batteryLimit, acMode, batteryMode),
+                    _ => PersistSessionSettingsSnapshot(activeMode, autoRefresh, batteryLimit, disableGpuModeOnBattery, acMode, batteryMode),
                     System.Threading.CancellationToken.None,
                     TaskContinuationOptions.None,
                     TaskScheduler.Default);
@@ -130,6 +131,7 @@ namespace PreySense.Frontend.ViewModels
             byte activePowerMode,
             bool autoRefreshRate,
             bool batteryChargeLimitEnabled,
+            bool disableGpuModeOnBattery,
             byte acPowerMode,
             byte batteryPowerMode)
         {

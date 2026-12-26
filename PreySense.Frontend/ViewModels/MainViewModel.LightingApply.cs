@@ -419,6 +419,6 @@ public partial class MainViewModel
             var heal = Color.FromArgb(0x00, 0xAE, 0xC7);
             zc1 = zc2 = zc3 = zc4 = heal;
         }
-        _hw.SetRgbAllZones(zc1, zc2, zc3, zc4, brightness);
+        _hw.SetRgbAllZones(zc1, zc2, zc3, zc4, (byte)Math.Clamp(brightness, 0, 100));
     }
 }

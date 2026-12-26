@@ -51,7 +51,7 @@ public partial class KeyboardWindow : UserControl
         Loaded += KeyboardWindow_Loaded;
 
         SizeChanged += (_, _) => UpdateResponsiveEditorLayout();
-        Activated += (_, _) => WakeIdleLightingIfNeeded(DataContext as MainViewModel);
+        PreviewMouseDown += (_, _) => WakeIdleLightingIfNeeded(DataContext as MainViewModel);
         IsVisibleChanged += KeyboardWindow_IsVisibleChanged;
         Unloaded += KeyboardWindow_Closed;
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
@@ -501,8 +501,7 @@ public partial class KeyboardWindow : UserControl
         }
         if (DataContext is MainViewModel vm)
             vm.LightingStudio.RefreshLocalization();
-        if (_animInitialized)
-            AnimEditorPanel.RefreshLocalization();
+
     }
 
 
@@ -1025,7 +1024,7 @@ public partial class KeyboardWindow : UserControl
         {
             AppLogger.Error($"Effect animation generation failed: {ex}");
             if (IsVisible && ReferenceEquals(DataContext, vm))
-                MessageBox.Show(this, LocalizationService.Get("Lighting_Anim_Generation_Failed"),
+                MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow, LocalizationService.Get("Lighting_Anim_Generation_Failed"),
                     LocalizationService.Get("Lighting_Tab_Animations"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
