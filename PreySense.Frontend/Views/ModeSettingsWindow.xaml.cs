@@ -44,6 +44,24 @@ namespace PreySense.Frontend.Views
                 DropdownCpuBoost.Items.Add(name);
             DropdownCpuBoost.SelectionChanged += CpuBoostDropdown_Changed;
             PopulateWindowsPowerModeChoices();
+            PopulateModeCombo();
+            if (ComboModeSelect != null)
+            {
+                bool prevUpdating = _isUpdatingUi;
+                _isUpdatingUi = true;
+                try
+                {
+                    for (int i = 0; i < ComboModeSelect.Items.Count; i++)
+                    {
+                        if (ComboModeSelect.Items[i] is System.Windows.Controls.ComboBoxItem item && item.Tag is int idx && idx == _selectedModeIndex)
+                        {
+                            ComboModeSelect.SelectedIndex = i;
+                            break;
+                        }
+                    }
+                }
+                finally { _isUpdatingUi = prevUpdating; }
+            }
             DropdownWindowsPowerMode.SelectionChanged += WindowsPowerModeDropdown_Changed;
             Services.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
             Unloaded += (_, _) =>
@@ -858,6 +876,24 @@ namespace PreySense.Frontend.Views
             RefreshCpuThermalLimitText();
             if (LabelTau != null) LabelTau.Text = FormatTau(ReadTauSeconds());
             PopulateWindowsPowerModeChoices();
+            PopulateModeCombo();
+            if (ComboModeSelect != null)
+            {
+                bool prevUpdating = _isUpdatingUi;
+                _isUpdatingUi = true;
+                try
+                {
+                    for (int i = 0; i < ComboModeSelect.Items.Count; i++)
+                    {
+                        if (ComboModeSelect.Items[i] is System.Windows.Controls.ComboBoxItem item && item.Tag is int idx && idx == _selectedModeIndex)
+                        {
+                            ComboModeSelect.SelectedIndex = i;
+                            break;
+                        }
+                    }
+                }
+                finally { _isUpdatingUi = prevUpdating; }
+            }
             if (DataContext is MainViewModel vm)
             {
                 bool wasUpdating = _isUpdatingUi;

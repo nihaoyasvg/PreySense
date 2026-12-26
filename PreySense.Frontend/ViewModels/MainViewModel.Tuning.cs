@@ -91,6 +91,7 @@ namespace PreySense.Frontend.ViewModels
                 editor.NotifyLanguageChanged();
             NotifyGpuCapabilitiesChanged();
             UpdateModeName(ActivePowerMode);
+            if (_latestUiSnapshot.IsValid) ApplyMainWindowTelemetry(_latestUiSnapshot);
             ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
             CoverModeName = ResolveCoverModeName(CoverLightingMode);
             RebuildSecondaryLightingModes();
