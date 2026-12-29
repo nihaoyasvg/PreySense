@@ -15,7 +15,7 @@ namespace PreySense.Frontend.Services;
 
 public static class CustomUpdateCheckService
 {
-    public const string CurrentCustomVersion = "3.4.8.1";
+    public const string CurrentCustomVersion = "3.4.8.5";
     public static string DisplayVersion => "v" + CurrentCustomVersion;
 
     internal const string LatestReleaseApi = "https://api.github.com/repos/nihaoyasvg/PreySense/releases/latest";

@@ -15,14 +15,14 @@ namespace PreySense.Frontend.ViewModels
 {
     public partial class MainViewModel
     {
-        private readonly object _modeSwitchLock = new();
         private readonly SemaphoreSlim _modeSwitchGate = new(1, 1);
         private volatile bool _modeSwitchStopping;
         private bool _modeSwitchShutdownPrepared;
-        private CancellationTokenSource? _modeSwitchTrailingCts;
-        private byte _pendingHardwareMode = 0xFF;
-        private byte _lastAppliedHardwareMode = 0xFF;
-        private bool _modeSwitchCooldownActive;
+        private ManualModeScheduler? _manualModes;
+        private ManualModeScheduler ManualModes => Volatile.Read(ref _manualModes) ??
+            LazyInitializer.EnsureInitialized(ref _manualModes, () => new ManualModeScheduler(
+                TryEnterModeSwitchGateAsync, ExitModeSwitchGate, NeedsManualModeSwitchAsync, ApplyManualModeAsync));
+
         internal Task LastPowerSourceTransitionTask { get; private set; } = Task.CompletedTask;
         internal Func<byte, PowerSourceKind, Task>? WindowsPowerPolicyApplier { get; set; }
         internal Action<byte, string>? ModeToastPresenter { get; set; }
@@ -245,55 +245,25 @@ namespace PreySense.Frontend.ViewModels
                 string s when byte.TryParse(s, out byte parsed) => parsed,
                 _ => 0xFF
             };
-            if (_exclusiveGameSession?.IsActive == true || !IsModeAvailable(mode)) return;
+            if (_disposed || _modeSwitchStopping || _exclusiveGameSession?.IsActive == true || !IsModeAvailable(mode)) return;
             if (mode != ProfileManager.ModeKeyToggleTarget(_lastModeKeyBehavior)) _modeBeforeModeKey = null;
-            if (mode == PeekPendingOrActiveMode())
-            {
-                if (await Task.Run(() => _hw.TryGetPowerMode(out byte live) && live == mode))
-                {
-                    RememberSourceProfile(mode);
-                    QueuePersistSessionSettings();
-                }
-                return;
-            }
 
-            DiagnosticMessage = $"Switching to {GetModeTitle(mode)}...";
+            await ManualModes.RequestAsync(mode);
+        }
 
-            bool applyNow;
-            lock (_modeSwitchLock)
-            {
-                _pendingHardwareMode = mode;
-                applyNow = !_modeSwitchCooldownActive;
-                if (applyNow)
-                    _modeSwitchCooldownActive = true;
-            }
-
-            if (!applyNow)
-                return;
-
-            // Fixed mode-transition window from the first click; later clicks only update pending.
-            ScheduleTrailingModeApply();
-
-            if (!await TryEnterModeSwitchGateAsync()) return;
-            try
-            {
-                byte toApply;
-                lock (_modeSwitchLock)
-                    toApply = _pendingHardwareMode;
-                if (toApply == 0xFF) return;
-                bool applied = await ApplyManualModeAsync(toApply);
-                lock (_modeSwitchLock)
-                {
-                    if (applied)
-                        _lastAppliedHardwareMode = toApply;
-                    if (_pendingHardwareMode == toApply)
-                        _pendingHardwareMode = 0xFF;
-                }
-            }
-            finally
-            {
-                ExitModeSwitchGate();
-            }
+        // Firmware can change modes while local switch notifications are suppressed.
+        // Only a live match can establish that a selection is redundant.
+        private async Task<bool> NeedsManualModeSwitchAsync(byte mode, CancellationToken token)
+        {
+            if (mode != ActivePowerMode) return true;
+            byte? live = await Task.Run(() => _hw.TryGetPowerMode(out byte current) ? (byte?)current : null);
+            if (!live.HasValue || token.IsCancellationRequested || _disposed || _modeSwitchStopping || _exclusiveGameSession?.IsActive == true ||
+                !IsModeAvailable(mode) || PeekPendingOrActiveMode() != mode)
+                return false;
+            if (live != mode) return true;
+            RememberSourceProfile(mode);
+            QueuePersistSessionSettings();
+            return false;
         }
 
         private Task<bool> ApplyManualModeAsync(byte mode)
@@ -302,6 +272,7 @@ namespace PreySense.Frontend.ViewModels
             // Never wait for the session gate here, since this would invert the ordering.
             if (_exclusiveGameSession?.IsActive == true)
                 return Task.FromResult(false);
+            DiagnosticMessage = $"Switching to {GetModeTitle(mode)}...";
             return ApplyAndRememberAsync();
 
             async Task<bool> ApplyAndRememberAsync()
@@ -347,101 +318,9 @@ namespace PreySense.Frontend.ViewModels
                 ReadLiveDdsStatus()?.Matches(DdsDisplayMode.NvidiaGpuOnly) != true;
         });
 
-        /// <summary>
-        /// First click applies immediately. Further clicks only update the pending mode;
-        /// after the EC settle window the last pending mode is applied once (timer does not reset).
-        /// </summary>
-        private void ScheduleTrailingModeApply()
-        {
-            CancellationToken token;
-            lock (_modeSwitchLock)
-            {
-                if (_modeSwitchTrailingCts != null)
-                    return;
-                _modeSwitchTrailingCts = new CancellationTokenSource();
-                token = _modeSwitchTrailingCts.Token;
-            }
+        internal bool IsModeSelectionPending() => ManualModes.IsPending;
 
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(AcerOperatingModeTiming.TransitionDelay, token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-
-                if (!await TryEnterModeSwitchGateAsync()) return;
-                try
-                {
-                    if (token.IsCancellationRequested || _disposed) return;
-
-                    CancellationTokenSource? spent;
-                    lock (_modeSwitchLock)
-                    {
-                        spent = _modeSwitchTrailingCts;
-                        _modeSwitchTrailingCts = null;
-                    }
-                    spent?.Dispose();
-
-                    byte toApply;
-                    lock (_modeSwitchLock)
-                        toApply = _pendingHardwareMode;
-                    if (toApply == 0xFF)
-                    {
-                        lock (_modeSwitchLock)
-                            _modeSwitchCooldownActive = false;
-                        return;
-                    }
-
-                    bool alreadyApplied;
-                    lock (_modeSwitchLock)
-                        alreadyApplied = toApply == _lastAppliedHardwareMode;
-                    bool applied = alreadyApplied || await ApplyManualModeAsync(toApply);
-
-                    bool morePending;
-                    lock (_modeSwitchLock)
-                    {
-                        if (applied)
-                            _lastAppliedHardwareMode = toApply;
-                        if (_pendingHardwareMode == toApply)
-                        {
-                            _pendingHardwareMode = 0xFF;
-                            // A queued switch starts its own cooldown, even if no new click is waiting yet.
-                            _modeSwitchCooldownActive = applied;
-                            morePending = applied;
-                        }
-                        else
-                        {
-                            // Another mode was chosen while applying; keep cooldown and wait again.
-                            _modeSwitchCooldownActive = true;
-                            morePending = true;
-                        }
-                    }
-
-                    if (morePending)
-                        ScheduleTrailingModeApply();
-                }
-                finally
-                {
-                    ExitModeSwitchGate();
-                }
-            });
-        }
-
-        internal bool IsModeSelectionPending()
-        {
-            lock (_modeSwitchLock)
-                return _pendingHardwareMode != 0xFF || _modeSwitchCooldownActive;
-        }
-
-        internal byte PeekPendingOrActiveMode()
-        {
-            lock (_modeSwitchLock)
-                return _pendingHardwareMode != 0xFF ? _pendingHardwareMode : ActivePowerMode;
-        }
+        internal byte PeekPendingOrActiveMode() => ManualModes.PendingMode ?? ActivePowerMode;
 
         /// <summary>
         /// Chassis / turbo key order on AC and battery:
@@ -465,27 +344,12 @@ namespace PreySense.Frontend.ViewModels
         private async Task<bool> ApplyModeSwitchUnderGateAsync(byte mode, bool applyCustomLimits = true, bool waitForTransition = false)
         {
             bool applied = await ApplyModeSwitchCoreAsync(mode, applyCustomLimits);
-            lock (_modeSwitchLock)
-            {
-                if (applied)
-                    _lastAppliedHardwareMode = mode;
-            }
             if (applied && waitForTransition)
                 await Task.Delay(AcerOperatingModeTiming.TransitionDelay);
             return applied;
         }
 
-        private void CancelPendingModeSwitch()
-        {
-            lock (_modeSwitchLock)
-            {
-                _modeSwitchTrailingCts?.Cancel();
-                _modeSwitchTrailingCts?.Dispose();
-                _modeSwitchTrailingCts = null;
-                _pendingHardwareMode = 0xFF;
-                _modeSwitchCooldownActive = false;
-            }
-        }
+        private void CancelPendingModeSwitch() => ManualModes.Cancel();
 
         /// <summary>
         /// Acquire the mode-switch gate, or return false if PreySense is shutting down /
@@ -517,7 +381,7 @@ namespace PreySense.Frontend.ViewModels
         {
             _modeSwitchStopping = true;
             CancelDeferredGpuPowerCap();
-            CancelPendingModeSwitch();
+            ManualModes.Stop();
             // Yield the dispatcher so a current apply can finish its UI continuation
             // and release the gate before hardware is disposed.
             await _modeSwitchGate.WaitAsync();
@@ -539,7 +403,7 @@ namespace PreySense.Frontend.ViewModels
         private void DrainAndDisposeModeSwitchGate()
         {
             _modeSwitchStopping = true;
-            CancelPendingModeSwitch();
+            ManualModes.Stop();
             try
             {
                 if (!_modeSwitchShutdownPrepared && _modeSwitchGate.Wait(TimeSpan.FromSeconds(3)))
