@@ -151,7 +151,7 @@ namespace PreySense.Core.Configuration
 
     public sealed class GeneralConfig
     {
-        public const ApplicationTheme DefaultTheme = ApplicationTheme.Graphite;
+        public const ApplicationTheme DefaultTheme = ApplicationTheme.Light;
 
         /// <summary>UI Language code (e.g., 'en-US', 'zh-CN', 'hi-IN', 'es-ES', 'fr-FR', 'tr-TR').</summary>
         public string Language { get; set; } = "en-US";

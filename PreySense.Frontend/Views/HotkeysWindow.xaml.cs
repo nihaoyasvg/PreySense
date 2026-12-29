@@ -7,7 +7,7 @@ using PreySense.Frontend.ViewModels;
 
 namespace PreySense.Frontend.Views;
 
-public partial class HotkeysWindow : Window
+public partial class HotkeysWindow : UserControl
 {
     private readonly ShortcutRow[] _rows;
     private ShortcutRow? _recording;
@@ -34,9 +34,8 @@ public partial class HotkeysWindow : Window
         ShortcutRows.ItemsSource = _rows;
         RefreshRows();
         DataContextChanged += (_, _) => RefreshRows();
-        Deactivated += (_, _) => CancelCapture();
         IsVisibleChanged += (_, _) => { if (!IsVisible) CancelCapture(); };
-        Closed += (_, _) => CancelCapture();
+        Unloaded += (_, _) => CancelCapture();
     }
 
     private void RefreshRows()
@@ -79,7 +78,7 @@ public partial class HotkeysWindow : Window
         StatusText.Visibility = key is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void CancelCapture()
+    public void CancelCapture()
     {
         if (_recording is null) return;
         ++_captureGeneration;
@@ -144,7 +143,7 @@ public partial class HotkeysWindow : Window
         {
             HotkeyAction? owner = shortcut is { } candidate
                 ? ConfigurationService.Instance.GetGeneralSettings().Hotkeys.FindConflict(row.Action, candidate) : null;
-            if (owner is { } prior && MessageBox.Show(this,
+            if (owner is { } prior && MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
                     LocalizationService.Format("Hotkey_Reassign_0", _rows.First(r => r.Action == prior).Label),
                     LocalizationService.Get("Hotkeys"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;

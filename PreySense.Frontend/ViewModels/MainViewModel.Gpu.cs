@@ -106,20 +106,6 @@ namespace PreySense.Frontend.ViewModels
 
         partial void OnNvidiaDisplayDisabledChanged(bool? value) => NotifyGpuPowerCapAvailabilityChanged();
 
-        [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(IsGpuModeLockedOnBattery))]
-        [NotifyPropertyChangedFor(nameof(IsAutoTileEnabled))]
-        [NotifyPropertyChangedFor(nameof(IsIgpuOnlyTileEnabled))]
-        [NotifyPropertyChangedFor(nameof(IsOptimusTileEnabled))]
-        [NotifyPropertyChangedFor(nameof(IsAdvancedOptimusTileEnabled))]
-        [NotifyPropertyChangedFor(nameof(IsBiosDiscreteTileEnabled))]
-        [NotifyPropertyChangedFor(nameof(AutoTileTooltip))]
-        [NotifyPropertyChangedFor(nameof(IgpuOnlyTileTooltip))]
-        [NotifyPropertyChangedFor(nameof(OptimusTileTooltip))]
-        [NotifyPropertyChangedFor(nameof(AdvancedOptimusTileTooltip))]
-        [NotifyPropertyChangedFor(nameof(BiosDiscreteTileTooltip))]
-        private bool _isGpuModeDisabledOnBattery = false;
-
         [ObservableProperty] private string _gpuStatusMessage = "";
         [ObservableProperty] private bool _hasGpuStatusMessage;
         private int _gpuStatusClearVersion;
@@ -161,17 +147,6 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        partial void OnIsGpuModeDisabledOnBatteryChanged(bool value)
-        {
-            if (_suppressPowerProfile || _isRestoringSession || _disposed)
-                return;
-            QueuePersistSessionSettings();
-        }
-
-        public bool IsGpuModeLockedOnBattery =>
-            IsGpuModeDisabledOnBattery && _currentPowerSource == PowerSourceKind.Battery;
-
-
         public GpuModeCapabilities GpuCapabilities => GpuModeCapabilityEvaluator.Evaluate(
             isPending: _isGpuDetectionPending,
             isSwitchInProgress: System.Threading.Volatile.Read(ref _gpuSwitchInProgress) != 0,
@@ -193,16 +168,16 @@ namespace PreySense.Frontend.ViewModels
         public bool ShowDdsGpuTiles => true;
         public bool ShowBiosDiscreteGpuTile => true;
         public bool ShowGpuModeSection => true;
-        public bool IsAutoTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.Auto.IsEnabled;
-        public bool IsIgpuOnlyTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.IgpuOnly.IsEnabled;
-        public bool IsOptimusTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.Optimus.IsEnabled;
-        public bool IsAdvancedOptimusTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.AdvancedOptimus.IsEnabled;
-        public bool IsBiosDiscreteTileEnabled => !IsGpuModeLockedOnBattery && GpuCapabilities.DgpuOnly.IsEnabled;
-        public string? AutoTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.Auto.Reason;
-        public string? IgpuOnlyTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.IgpuOnly.Reason;
-        public string? OptimusTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.Optimus.Reason;
-        public string? AdvancedOptimusTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.AdvancedOptimus.Reason;
-        public string? BiosDiscreteTileTooltip => IsGpuModeLockedOnBattery ? LocalizationService.Get("GpuMode_Requires_Ac_Power") : GpuCapabilities.DgpuOnly.Reason;
+        public bool IsAutoTileEnabled => GpuCapabilities.Auto.IsEnabled;
+        public bool IsIgpuOnlyTileEnabled => GpuCapabilities.IgpuOnly.IsEnabled;
+        public bool IsOptimusTileEnabled => GpuCapabilities.Optimus.IsEnabled;
+        public bool IsAdvancedOptimusTileEnabled => GpuCapabilities.AdvancedOptimus.IsEnabled;
+        public bool IsBiosDiscreteTileEnabled => GpuCapabilities.DgpuOnly.IsEnabled;
+        public string? AutoTileTooltip => GpuCapabilities.Auto.Reason;
+        public string? IgpuOnlyTileTooltip => GpuCapabilities.IgpuOnly.Reason;
+        public string? OptimusTileTooltip => GpuCapabilities.Optimus.Reason;
+        public string? AdvancedOptimusTileTooltip => GpuCapabilities.AdvancedOptimus.Reason;
+        public string? BiosDiscreteTileTooltip => GpuCapabilities.DgpuOnly.Reason;
         public int GpuModeTileColumns => 5;
 
         // GPU selection flags (0=Optimus, 1=Automatic, 2=NVIDIA Only)
@@ -472,7 +447,6 @@ namespace PreySense.Frontend.ViewModels
 
         private void NotifyGpuCapabilitiesChanged()
         {
-            OnPropertyChanged(nameof(IsGpuModeLockedOnBattery));
             OnPropertyChanged(nameof(GpuCapabilities));
             OnPropertyChanged(nameof(IsGpuDetectionPending));
             OnPropertyChanged(nameof(IsDdsHardwareSupported));
@@ -552,11 +526,6 @@ namespace PreySense.Frontend.ViewModels
         [RelayCommand]
         public async Task SetGpuMuxModeAsync(object? muxParam)
         {
-            if (IsGpuModeLockedOnBattery)
-            {
-                SetGpuStatus(LocalizationService.Get("GpuMode_Requires_Ac_Power"), autoClear: true);
-                return;
-            }
             if (muxParam is string mode && mode == "igpu")
             {
                 await RevertInternalRefreshRatePreviewAsync();
@@ -916,11 +885,6 @@ namespace PreySense.Frontend.ViewModels
         [RelayCommand]
         public async Task SetBiosDiscreteGpuAsync()
         {
-            if (IsGpuModeLockedOnBattery)
-            {
-                SetGpuStatus(LocalizationService.Get("GpuMode_Requires_Ac_Power"), autoClear: true);
-                return;
-            }
             if (IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive)
                 return;
             if (!IsBiosDiscreteTileEnabled)

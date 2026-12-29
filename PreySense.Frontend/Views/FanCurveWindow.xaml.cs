@@ -698,7 +698,20 @@ public partial class FanCurveWindow : UserControl
 
     private async void FanMode_Changed(object sender, RoutedEventArgs e)
     {
-        if (_loading || _applying || _mode is 0 or 6) return;
+        if (_loading || _applying) return;
+        if (_mode is 0 or 6 && MaxOption.IsChecked == true)
+        {
+            _loading = true;
+            try
+            {
+                AutoOption.IsChecked = true;
+                MaxOption.IsChecked = false;
+                if (CpuAutoOption is not null) CpuAutoOption.IsChecked = true;
+                if (GpuAutoOption is not null) GpuAutoOption.IsChecked = true;
+            }
+            finally { _loading = false; }
+            return;
+        }
         _loading = true;
         try
         {
@@ -733,9 +746,10 @@ public partial class FanCurveWindow : UserControl
 
     private async void IndividualFanMode_Changed(object sender, RoutedEventArgs e)
     {
-        if (_loading || _applying || _mode is 0 or 6) return;
-        int cpu = CpuMaxOption?.IsChecked == true ? 1 : 0;
-        int gpu = GpuMaxOption?.IsChecked == true ? 1 : 0;
+        if (_loading || _applying) return;
+        bool blockMax = _mode is 0 or 6;
+        int cpu = blockMax ? 0 : (CpuMaxOption?.IsChecked == true ? 1 : 0);
+        int gpu = blockMax ? 0 : (GpuMaxOption?.IsChecked == true ? 1 : 0);
         _loading = true;
         try
         {
@@ -767,27 +781,22 @@ public partial class FanCurveWindow : UserControl
         if (CurveEditor == null) return;
         bool isQuietOrEco = _mode is 0 or 6;
         if (QuietEcoFanLockNotice != null)
-            QuietEcoFanLockNotice.Visibility = isQuietOrEco ? Visibility.Visible : Visibility.Collapsed;
-        if (isQuietOrEco)
+            QuietEcoFanLockNotice.Visibility = Visibility.Collapsed;
+        if (MaxOption != null) MaxOption.IsEnabled = !isQuietOrEco && !_applying;
+        if (CpuMaxOption != null) CpuMaxOption.IsEnabled = !isQuietOrEco && !_applying;
+        if (GpuMaxOption != null) GpuMaxOption.IsEnabled = !isQuietOrEco && !_applying;
+        if (CpuAutoOption != null) CpuAutoOption.IsEnabled = !_applying;
+        if (GpuAutoOption != null) GpuAutoOption.IsEnabled = !_applying;
+        if (CustomOption != null) CustomOption.IsEnabled = !_applying;
+        if (DualFanControlGrid != null) DualFanControlGrid.IsEnabled = !_applying;
+        if (isQuietOrEco && MaxOption != null && MaxOption.IsChecked == true)
         {
-            if (MaxOption != null) MaxOption.IsEnabled = false;
-            if (CustomOption != null) CustomOption.IsEnabled = false;
-            if (DualFanControlGrid != null) DualFanControlGrid.IsEnabled = false;
-            if (AutoOption != null && AutoOption.IsChecked != true)
-            {
-                bool prev = _loading;
-                _loading = true;
-                AutoOption.IsChecked = true;
-                if (CpuAutoOption != null) CpuAutoOption.IsChecked = true;
-                if (GpuAutoOption != null) GpuAutoOption.IsChecked = true;
-                _loading = prev;
-            }
-        }
-        else
-        {
-            if (MaxOption != null) MaxOption.IsEnabled = !_applying;
-            if (CustomOption != null) CustomOption.IsEnabled = !_applying;
-            if (DualFanControlGrid != null) DualFanControlGrid.IsEnabled = !_applying;
+            bool prev = _loading;
+            _loading = true;
+            AutoOption.IsChecked = true;
+            if (CpuAutoOption != null) CpuAutoOption.IsChecked = true;
+            if (GpuAutoOption != null) GpuAutoOption.IsChecked = true;
+            _loading = prev;
         }
         bool isCustom = CustomOption.IsChecked == true;
         bool nativeSupported = Vm?.SupportsFirmwareFanCurve(_mode) == true;

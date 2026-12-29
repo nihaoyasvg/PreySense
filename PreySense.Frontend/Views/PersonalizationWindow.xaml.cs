@@ -8,7 +8,7 @@ using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.Views
 {
-    public partial class PersonalizationWindow : Window
+    public partial class PersonalizationWindow : UserControl
     {
         private bool _syncingPreferences = true;
 
@@ -16,6 +16,17 @@ namespace PreySense.Frontend.Views
         {
             InitializeComponent();
             SyncPreferences();
+            LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+            Unloaded += (_, _) => LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+        }
+
+        private void OnLanguageChanged(object? sender, System.EventArgs e)
+        {
+            if (Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.CheckAccess())
+                SyncPreferences();
+            else
+                _ = Dispatcher.InvokeAsync(SyncPreferences);
         }
 
         private void SyncPreferences()
@@ -26,7 +37,6 @@ namespace PreySense.Frontend.Views
                 var general = ConfigurationService.Instance.GetGeneralSettings();
                 ThemeChoices.ConfigureApplication(ThemeSelector);
                 ThemeSelector.SelectedIndex = ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
-                LanguageSelector.SelectedIndex = LocalizationService.LanguageIndex;
                 TemperatureUnitToggle.IsChecked = general.TemperatureUnit == TemperatureUnitPreference.Fahrenheit;
                 SyncPaletteVisibility(ThemeManager.CurrentTheme);
             }
@@ -69,16 +79,6 @@ namespace PreySense.Frontend.Views
             if (theme == ApplicationTheme.Custom && ConfigurationService.Instance.GetGeneralSettings().CustomTheme is null)
                 return;
             ThemeManager.Apply(theme);
-        }
-
-        private void LanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_syncingPreferences) return;
-            if (LanguageSelector.SelectedItem is ComboBoxItem { Tag: string language })
-            {
-                LocalizationService.SetLanguage(language);
-                SyncPreferences();
-            }
         }
 
         private void TemperatureUnitToggle_Changed(object sender, RoutedEventArgs e)

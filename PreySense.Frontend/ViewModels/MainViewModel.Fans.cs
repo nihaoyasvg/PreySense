@@ -537,7 +537,8 @@ public partial class MainViewModel
             _romBoost ? _hw.GetRomFanCurve(mode) : null);
         if (mode is 0 or 6)
         {
-            profile.ControlMode = FanControlMode.Auto;
+            if (profile.ControlMode == FanControlMode.Max)
+                profile.ControlMode = FanControlMode.Auto;
             profile.CpuFanMode = 0;
             profile.GpuFanMode = 0;
         }

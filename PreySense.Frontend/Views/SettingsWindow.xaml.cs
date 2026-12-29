@@ -10,7 +10,7 @@ namespace PreySense.Frontend.Views
     {
         private bool _openingTuningSettings;
         private bool _syncingPreferences;
-        private DiagnosticsWindow? _diagnosticsWindow;
+        private string? _activeSubPageTitleKey;
 
         public SettingsWindow()
         {
@@ -20,6 +20,7 @@ namespace PreySense.Frontend.Views
             Services.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
             Unloaded += (_, _) =>
             {
+                CloseSubPage();
                 Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
                 Services.CustomUpdateCheckService.StateChanged -= OnUpdateStateChanged;
                 Services.LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
@@ -47,6 +48,8 @@ namespace PreySense.Frontend.Views
                 UpdateUsbChargingLabel();
                 SyncUpdateCheckFrequencySelection();
                 ApplyLocalizedUpdateLabels();
+                if (_activeSubPageTitleKey is not null)
+                    SubPageTitleText.Text = Services.LocalizationService.Get(_activeSubPageTitleKey);
             }
             finally
             {
@@ -131,29 +134,35 @@ namespace PreySense.Frontend.Views
             (Window.GetWindow(this) as MainWindow ?? Application.Current.MainWindow as MainWindow)?.QuitApplication();
         }
 
+        private void OpenSubPage(string titleKey, UserControl content)
+        {
+            (SettingsSubPageContent.Content as HotkeysWindow)?.CancelCapture();
+            _activeSubPageTitleKey = titleKey;
+            SubPageTitleText.Text = Services.LocalizationService.Get(titleKey);
+            SettingsSubPageContent.Content = content;
+            SettingsMainHost.Visibility = Visibility.Collapsed;
+            SettingsSubPageHost.Visibility = Visibility.Visible;
+        }
+
+        public void CloseSubPage()
+        {
+            (SettingsSubPageContent.Content as HotkeysWindow)?.CancelCapture();
+            SettingsSubPageContent.Content = null;
+            _activeSubPageTitleKey = null;
+            SettingsSubPageHost.Visibility = Visibility.Collapsed;
+            SettingsMainHost.Visibility = Visibility.Visible;
+            ApplyLocalizedUpdateLabels();
+            UpdateUsbChargingLabel();
+        }
+
+        private void SettingsBackButton_Click(object sender, RoutedEventArgs e)
+        {
+            CloseSubPage();
+        }
+
         private void DiagnosticsButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_diagnosticsWindow is { IsLoaded: true } existing)
-            {
-                existing.DataContext = DataContext;
-                if (existing.WindowState == WindowState.Minimized)
-                    existing.WindowState = WindowState.Normal;
-                existing.Activate();
-                return;
-            }
-
-            var win = new DiagnosticsWindow
-            {
-                Owner = Window.GetWindow(this) ?? Application.Current.MainWindow,
-                DataContext = DataContext
-            };
-            win.Closed += (_, _) =>
-            {
-                if (ReferenceEquals(_diagnosticsWindow, win))
-                    _diagnosticsWindow = null;
-            };
-            _diagnosticsWindow = win;
-            win.Show();
+            OpenSubPage("Hardware_Diagnostics", new DiagnosticsWindow { DataContext = DataContext });
         }
 
         private void BtnOpenTuningSettings_Click(object sender, RoutedEventArgs e)
@@ -221,13 +230,13 @@ namespace PreySense.Frontend.Views
 
         private void Personalization_Click(object sender, RoutedEventArgs e)
         {
-            new PersonalizationWindow { Owner = Window.GetWindow(this) ?? Application.Current.MainWindow }.ShowDialog();
-            ApplyLocalizedUpdateLabels();
-            UpdateUsbChargingLabel();
+            OpenSubPage("Personalization", new PersonalizationWindow());
         }
 
-        private void Hotkeys_Click(object sender, RoutedEventArgs e) =>
-            new HotkeysWindow { Owner = Window.GetWindow(this) ?? Application.Current.MainWindow, DataContext = DataContext }.ShowDialog();
+        private void Hotkeys_Click(object sender, RoutedEventArgs e)
+        {
+            OpenSubPage("Hotkeys", new HotkeysWindow { DataContext = DataContext });
+        }
 
         private void SettingsLanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {

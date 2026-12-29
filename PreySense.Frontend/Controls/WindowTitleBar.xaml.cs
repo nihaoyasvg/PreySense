@@ -92,7 +92,19 @@ namespace PreySense.Frontend.Controls
             if (e.ChangedButton != MouseButton.Left || e.LeftButton != MouseButtonState.Pressed || IsInsideButton(e.OriginalSource as DependencyObject))
                 return;
 
-            try { Window.GetWindow(this)?.DragMove(); }
+            var window = Window.GetWindow(this);
+            if (window == null)
+                return;
+
+            if (e.ClickCount == 2 && window.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip)
+            {
+                window.WindowState = window.WindowState == WindowState.Maximized
+                    ? WindowState.Normal
+                    : WindowState.Maximized;
+                return;
+            }
+
+            try { window.DragMove(); }
             catch (System.InvalidOperationException) { }
         }
 

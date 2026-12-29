@@ -27,7 +27,6 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = true;
                 IsAutoRefreshRateEnabled = cfg.Display.AutoRefreshRate;
                 IsBatteryLimitEnabled = cfg.Battery.ChargeLimitEnabled;
-                IsGpuModeDisabledOnBattery = cfg.Battery.DisableGpuModeOnBattery;
                 BatteryLimitPercent = IsBatteryLimitEnabled ? 80 : 100;
                 _usbChargingCutoffPercent = cfg.Battery.UsbPowerOffChargingCutoffPercent;
 
@@ -75,7 +74,6 @@ namespace PreySense.Frontend.ViewModels
                 _exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? ActivePowerMode,
                 IsAutoRefreshRateEnabled,
                 IsBatteryLimitEnabled,
-                IsGpuModeDisabledOnBattery,
                 ProfileManager.SourceProfileMode(AcPowerModeIndex),
                 ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex));
 
@@ -91,7 +89,6 @@ namespace PreySense.Frontend.ViewModels
             byte activeMode = _exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? ActivePowerMode;
             bool autoRefresh = IsAutoRefreshRateEnabled;
             bool batteryLimit = IsBatteryLimitEnabled;
-            bool disableGpuModeOnBattery = IsGpuModeDisabledOnBattery;
             byte acMode = ProfileManager.SourceProfileMode(AcPowerModeIndex);
             byte batteryMode = ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex);
 
@@ -100,7 +97,7 @@ namespace PreySense.Frontend.ViewModels
                 if (_sessionPersistenceClosed)
                     return;
                 _sessionPersistChain = _sessionPersistChain.ContinueWith(
-                    _ => PersistSessionSettingsSnapshot(activeMode, autoRefresh, batteryLimit, disableGpuModeOnBattery, acMode, batteryMode),
+                    _ => PersistSessionSettingsSnapshot(activeMode, autoRefresh, batteryLimit, acMode, batteryMode),
                     System.Threading.CancellationToken.None,
                     TaskContinuationOptions.None,
                     TaskScheduler.Default);
@@ -131,7 +128,6 @@ namespace PreySense.Frontend.ViewModels
             byte activePowerMode,
             bool autoRefreshRate,
             bool batteryChargeLimitEnabled,
-            bool disableGpuModeOnBattery,
             byte acPowerMode,
             byte batteryPowerMode)
         {
@@ -142,7 +138,6 @@ namespace PreySense.Frontend.ViewModels
                     cfg.Session.ActivePowerMode = activePowerMode;
                     cfg.Display.AutoRefreshRate = autoRefreshRate;
                     cfg.Battery.ChargeLimitEnabled = batteryChargeLimitEnabled;
-                cfg.Battery.DisableGpuModeOnBattery = disableGpuModeOnBattery;
                     cfg.Session.AcPowerMode = acPowerMode;
                     cfg.Session.BatteryPowerMode = batteryPowerMode;
                 });

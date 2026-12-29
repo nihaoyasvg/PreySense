@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 using PreySense.Core.Configuration;
@@ -20,7 +21,7 @@ using PreySense.Mode;
 
 namespace PreySense.Frontend.Views;
 
-public partial class DiagnosticsWindow : Window
+public partial class DiagnosticsWindow : UserControl
 {
     public static readonly DependencyProperty IsDebugLoggingEnabledProperty = DependencyProperty.Register(
         nameof(IsDebugLoggingEnabled),
@@ -78,18 +79,16 @@ public partial class DiagnosticsWindow : Window
     public DiagnosticsWindow()
     {
         InitializeComponent();
-        MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
         SyncDebugLoggingFromConfig();
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         DataContextChanged += (_, _) => UpdateVmSubscription();
         Loaded += async (_, _) =>
         {
-            MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
             UpdateVmSubscription();
             SyncDebugLoggingFromConfig();
             await RefreshDiagnosticsAsync();
         };
-        Closed += (_, _) =>
+        Unloaded += (_, _) =>
         {
             LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
             UnsubscribeVm();
@@ -768,7 +767,7 @@ public partial class DiagnosticsWindow : Window
     {
         var confirm = new CustomModalDialog
         {
-            Owner = this,
+            Owner = Window.GetWindow(this) ?? Application.Current.MainWindow,
             HeaderSubtitle = LocalizationService.Get("Clear_Logs"),
             Message = LocalizationService.Get("Clear_all_log_files_question"),
             ConfirmText = LocalizationService.Get("Clear"),
@@ -807,7 +806,7 @@ public partial class DiagnosticsWindow : Window
                 AddExtension = true
             };
 
-            if (dialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dialog.FileName))
+            if (dialog.ShowDialog(Window.GetWindow(this) ?? Application.Current.MainWindow) != true || string.IsNullOrWhiteSpace(dialog.FileName))
                 return;
 
             string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
@@ -815,7 +814,7 @@ public partial class DiagnosticsWindow : Window
 
             var resultDialog = new CustomModalDialog
             {
-                Owner = this,
+                Owner = Window.GetWindow(this) ?? Application.Current.MainWindow,
                 HeaderSubtitle = L("Report_Generated_Title"),
                 Message = LocalizationService.Format("Report_Generated_Message", Path.GetFileName(dialog.FileName)),
                 ConfirmText = L("Open_Report"),

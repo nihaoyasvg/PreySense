@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window AutomationProperties.AutomationId="Dashboard.Window" Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:vm="clr-namespace:PreySense.Frontend.ViewModels" xmlns:controls="clr-namespace:PreySense.Frontend.Controls" xmlns:local="clr-namespace:PreySense.Frontend" Title="PreySense" Icon="appicon.ico" Width="940" Height="590" WindowStartupLocation="CenterScreen" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{StaticResource AppFontFamily}" ResizeMode="NoResize" ShowInTaskbar="True" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
+<Window AutomationProperties.AutomationId="Dashboard.Window" Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:vm="clr-namespace:PreySense.Frontend.ViewModels" xmlns:controls="clr-namespace:PreySense.Frontend.Controls" xmlns:local="clr-namespace:PreySense.Frontend" Title="PreySense" Icon="appicon.ico" Width="940" Height="590" MinWidth="820" MinHeight="520" WindowStartupLocation="CenterScreen" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{StaticResource AppFontFamily}" ResizeMode="CanResize" ShowInTaskbar="True" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
   <Window.Resources>
     <Style x:Key="ModeTileIconStyle" TargetType="{x:Type controls:ThemedIcon}"
            BasedOn="{StaticResource {x:Type controls:ThemedIcon}}">
@@ -66,19 +66,31 @@
       </Grid.RowDefinitions>
       <controls:WindowTitleBar x:Name="DashboardTitleBar" xmlns:services="clr-namespace:PreySense.Frontend.Services" Grid.Row="0" Subtitle="{x:Static services:UpdateCheckService.DisplayVersion}">
         <controls:WindowTitleBar.Actions>
-          <Button AutomationProperties.AutomationId="BtnQuickLanguage"
-                  Style="{DynamicResource TitleBarButtonStyle}"
-                  MinWidth="40"
-                  Width="Auto"
-                  Height="26"
-                  Padding="8,0"
-                  Margin="0,0,4,0"
-                  VerticalAlignment="Center"
-                  FontSize="{StaticResource FontSizeCaption}"
-                  FontWeight="Bold"
-                  Content="{Binding QuickLanguageToggleText}"
-                  Command="{Binding ToggleChineseEnglishCommand}"
-                  ToolTip="{loc:Translate Quick_Language_Toggle_Tooltip}" />
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch">
+            <Button AutomationProperties.AutomationId="BtnQuickLanguage"
+                    Style="{DynamicResource TitleBarButtonStyle}"
+                    MinWidth="40"
+                    Width="Auto"
+                    Height="26"
+                    Padding="8,0"
+                    Margin="0,0,4,0"
+                    VerticalAlignment="Center"
+                    FontSize="{StaticResource FontSizeCaption}"
+                    FontWeight="Bold"
+                    Content="{Binding QuickLanguageToggleText}"
+                    Command="{Binding ToggleChineseEnglishCommand}"
+                    ToolTip="{loc:Translate Quick_Language_Toggle_Tooltip}" />
+            <Button x:Name="BtnMaximizeRestore"
+                    AutomationProperties.AutomationId="BtnMaximizeRestore"
+                    Style="{DynamicResource TitleBarButtonStyle}"
+                    Click="MaximizeRestoreButton_Click"
+                    ToolTip="{loc:Translate Window_Maximize}">
+              <controls:ThemedIcon x:Name="IconMaximizeRestore"
+                                   Data="{DynamicResource Lucide.Square}"
+                                   Width="14" Height="14"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+            </Button>
+          </StackPanel>
         </controls:WindowTitleBar.Actions>
       </controls:WindowTitleBar>
       <Grid Grid.Row="1">

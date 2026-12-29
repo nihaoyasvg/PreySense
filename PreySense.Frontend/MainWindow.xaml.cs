@@ -90,6 +90,13 @@ namespace PreySense.Frontend
                 }
             };
             PreviewKeyDown += OnDashboardPreviewKeyDown;
+            StateChanged += (_, _) => SyncWindowMaximizeVisual();
+            Loaded += (_, _) => SyncWindowMaximizeVisual();
+            LocalizationService.Instance.LanguageChanged += (_, _) =>
+            {
+                if (!Dispatcher.HasShutdownStarted)
+                    _ = Dispatcher.InvokeAsync(SyncWindowMaximizeVisual);
+            };
             Activated += (_, _) =>
             {
                 _visibilitySession.RecordForeground(true);
@@ -287,6 +294,11 @@ namespace PreySense.Frontend
         private void SettingsButton_Click(object sender, RoutedEventArgs e)
         {
             Services.UpdateCheckService.MarkAllUpdatesSeen();
+            if (_activeNavPage == NavPage.Settings && EmbeddedPageHost.Content is Views.SettingsWindow settingsView)
+            {
+                settingsView.CloseSubPage();
+                return;
+            }
             NavigateToPage(NavPage.Settings);
         }
 
@@ -360,6 +372,24 @@ namespace PreySense.Frontend
             {
                 PreySense.AppLogger.Error($"Failed to open embedded page {page}: {ex}");
             }
+        }
+
+        private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e)
+        {
+            WindowState = WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+        }
+
+        private void SyncWindowMaximizeVisual()
+        {
+            bool maximized = WindowState == WindowState.Maximized;
+            if (DashboardShell is not null)
+                DashboardShell.Padding = maximized ? new Thickness(7) : new Thickness(0);
+            if (IconMaximizeRestore is not null && TryFindResource(maximized ? "Lucide.Copy" : "Lucide.Square") is Geometry icon)
+                IconMaximizeRestore.Data = icon;
+            if (BtnMaximizeRestore is not null)
+                BtnMaximizeRestore.ToolTip = LocalizationService.Get(maximized ? "Window_Restore" : "Window_Maximize");
         }
 
         private void SyncSidebarSelection(NavPage page)

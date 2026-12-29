@@ -3269,4 +3269,13 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Custom_Update_Title" xml:space="preserve">
     <value>Custom Update</value>
   </data>
+  <data name="Back_To_Settings" xml:space="preserve">
+    <value>Back</value>
+  </data>
+  <data name="Window_Maximize" xml:space="preserve">
+    <value>Maximize</value>
+  </data>
+  <data name="Window_Restore" xml:space="preserve">
+    <value>Restore</value>
+  </data>
 </root>

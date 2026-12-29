@@ -211,15 +211,21 @@ public static class WindowSystemShadow
         // Attach WindowChrome after Loaded so SizeToContent=Height windows do not collapse width during initial layout.
         if (window.IsLoaded)
         {
+            bool resizable = window.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip;
+            var resizeBorder = resizable ? new Thickness(6) : new Thickness(0);
             var chrome = WindowChrome.GetWindowChrome(window);
             if (chrome is null)
             {
                 chrome = new WindowChrome
                 {
-                    CaptionHeight = 0, ResizeBorderThickness = new Thickness(0),
+                    CaptionHeight = 0, ResizeBorderThickness = resizeBorder,
                     CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false
                 };
                 WindowChrome.SetWindowChrome(window, chrome);
+            }
+            else
+            {
+                chrome.ResizeBorderThickness = resizeBorder;
             }
             chrome.GlassFrameThickness = glass ? new Thickness(-1) : new Thickness(0, 0, 0, 1);
         }
