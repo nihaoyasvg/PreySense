@@ -383,13 +383,8 @@ namespace PreySense.Frontend
 
         private void SyncWindowMaximizeVisual()
         {
-            bool maximized = WindowState == WindowState.Maximized;
             if (DashboardShell is not null)
-                DashboardShell.Padding = maximized ? new Thickness(7) : new Thickness(0);
-            if (IconMaximizeRestore is not null && TryFindResource(maximized ? "Lucide.Copy" : "Lucide.Square") is Geometry icon)
-                IconMaximizeRestore.Data = icon;
-            if (BtnMaximizeRestore is not null)
-                BtnMaximizeRestore.ToolTip = LocalizationService.Get(maximized ? "Window_Restore" : "Window_Maximize");
+                DashboardShell.Padding = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
         }
 
         private void SyncSidebarSelection(NavPage page)
