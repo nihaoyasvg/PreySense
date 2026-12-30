@@ -787,7 +787,7 @@ public partial class FanCurveWindow : UserControl
         if (GpuMaxOption != null) GpuMaxOption.IsEnabled = !isQuietOrEco && !_applying;
         if (CpuAutoOption != null) CpuAutoOption.IsEnabled = !_applying;
         if (GpuAutoOption != null) GpuAutoOption.IsEnabled = !_applying;
-        if (CustomOption != null) CustomOption.IsEnabled = !_applying;
+        CustomOption.IsEnabled = !_applying;
         if (DualFanControlGrid != null) DualFanControlGrid.IsEnabled = !_applying;
         if (isQuietOrEco && MaxOption != null && MaxOption.IsChecked == true)
         {
@@ -803,20 +803,28 @@ public partial class FanCurveWindow : UserControl
         bool curves = (nativeSupported || Curve.UseRpmMode) && (Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile));
         bool sliders = !curves && Vm?.UsesFanSliders(_mode) == true;
         CustomOption.Visibility = curves || sliders ? Visibility.Visible : Visibility.Collapsed;
-        ManualBoostEditor.Visibility = isCustom && sliders ? Visibility.Visible : Visibility.Collapsed;
-        ManualBoostEditor.IsEnabled = sliders && !_applying;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
+        bool showRightPane = curves || sliders;
         if (CustomContent != null)
-            CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+        {
+            CustomContent.Visibility = showRightPane ? Visibility.Visible : Visibility.Collapsed;
+            CustomContent.IsEnabled = isCustom && !_applying;
+            CustomContent.Opacity = isCustom ? 1.0 : 0.65;
+        }
+        ManualBoostEditor.Visibility = sliders ? Visibility.Visible : Visibility.Collapsed;
+        ManualBoostEditor.IsEnabled = isCustom && sliders && !_applying;
         if (CustomMethodRow != null)
             CustomMethodRow.Visibility = nativeSupported ? Visibility.Visible : Visibility.Collapsed;
         if (FanTabs != null)
-            FanTabs.Visibility = isCustom && curves && !isNative ? Visibility.Visible : Visibility.Collapsed;
-        CurveEditor.Visibility = isCustom && curves && !isNative ? Visibility.Visible : Visibility.Collapsed;
+        {
+            FanTabs.Visibility = curves && !isNative ? Visibility.Visible : Visibility.Collapsed;
+            FanTabs.IsEnabled = isCustom && !_applying;
+        }
+        CurveEditor.Visibility = curves && !isNative ? Visibility.Visible : Visibility.Collapsed;
         CurveEditor.IsEnabled = isCustom && curves && !isNative && !_applying;
         if (NativeEcEditor != null)
         {
-            NativeEcEditor.Visibility = isCustom && isNative ? Visibility.Visible : Visibility.Collapsed;
+            NativeEcEditor.Visibility = isNative ? Visibility.Visible : Visibility.Collapsed;
             NativeEcEditor.IsEnabled = isCustom && isNative && !_applying;
         }
         if (SoftwareCurveSettingsPanel != null)

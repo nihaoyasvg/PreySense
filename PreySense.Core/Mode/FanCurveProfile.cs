@@ -76,8 +76,8 @@ public sealed class FanCurveProfile
     public const int StageCount = 12;
 
     // --- Normal application configuration limits (Software Custom) ---
-    /// <summary>Normal Software hysteresis range ceiling (0–5°C). Saved values above this remain effective until edited.</summary>
-    public const int MaxSoftwareHysteresisCelsius = 5;
+    /// <summary>Normal Software hysteresis range ceiling (0–15°C). Saved values above this remain effective until edited.</summary>
+    public const int MaxSoftwareHysteresisCelsius = 15;
     /// <summary>Normal Software decrease-delay ceiling (0–5 s). Saved values above this remain effective until edited.</summary>
     public const int MaxSoftwareDecreaseDelaySeconds = 5;
     /// <summary>Software Custom interpolation is Linear only.</summary>

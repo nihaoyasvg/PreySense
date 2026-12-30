@@ -61,7 +61,7 @@ public class FanCurveRestrictionRemovalTests
         var defaults = FanCurveProfile.CreateDefault(1);
         Assert.AreEqual(3, defaults.HysteresisCelsius);
         Assert.AreEqual(0, defaults.DecreaseDelaySeconds);
-        Assert.IsLessThanOrEqualTo(5, FanCurveProfile.UiMaxHysteresisCelsius);
+        Assert.IsLessThanOrEqualTo(15, FanCurveProfile.UiMaxHysteresisCelsius);
         Assert.IsLessThanOrEqualTo(5, FanCurveProfile.UiMaxDecreaseDelaySeconds);
         Assert.IsLessThanOrEqualTo(10, defaults.SoftwareCoolingPoints!.Count);
 
