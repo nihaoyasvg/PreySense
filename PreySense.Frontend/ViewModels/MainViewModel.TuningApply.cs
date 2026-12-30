@@ -100,7 +100,13 @@ public partial class MainViewModel
                 || request.Pl2 < CpuPowerLimitConfiguration.MinPowerLimitWatts || request.Pl2 > maxCpuWatts
                 || request.Tau is < 0 or > 449))
             return new(false, "CPU limits are out of range.");
-        if (DriverTuningExecutor is not null) return DriverTuningExecutor(request);
+        if (DriverTuningExecutor is not null)
+        {
+            var testResult = DriverTuningExecutor(request);
+            if (testResult.Success && request.ApplyCpuLimits)
+                _customCpuLimitsAppliedInSession = !request.RestoreMsrToStaticFloor;
+            return testResult;
+        }
         var backend = CpuDriverRuntime.Backend;
         var cpu = CpuDriverRuntime.PowerLimits;
         if (backend is null || cpu is null)
@@ -119,6 +125,7 @@ public partial class MainViewModel
                 restoreMsrToStaticFloor: request.RestoreMsrToStaticFloor);
             if (!result.Success)
                 return new(false, result.Status);
+            _customCpuLimitsAppliedInSession = !request.RestoreMsrToStaticFloor;
         }
 
         return new(true, "Applied and read back successfully.");
@@ -131,12 +138,38 @@ public partial class MainViewModel
         return true;
     }
 
+    private bool _customCpuLimitsAppliedInSession;
+
+    private static bool HasAnyCustomCpuLimits(TuningConfig tuning) =>
+        tuning.Quiet.ApplyCpuLimits || tuning.Eco.ApplyCpuLimits || tuning.Balanced.ApplyCpuLimits
+        || tuning.Performance.ApplyCpuLimits || tuning.Turbo.ApplyCpuLimits;
+
     internal DriverTuningResult ApplySavedDriverTuning(byte mode, bool manageGpuPowerCap = true,
         bool applySavedCpuLimits = true)
     {
         var tuning = ReadTuningSettings();
         var profile = ProfileForMode(tuning, mode);
         bool applyCpuLimits = applySavedCpuLimits && profile.ApplyCpuLimits;
+        bool restoreFactoryCpuLimits = false;
+        int pl1 = profile.CpuPl1Watts ?? 0;
+        int pl2 = profile.CpuPl2Watts ?? 0;
+        int tau = profile.TauSeconds ?? 0;
+
+        if (!applyCpuLimits && applySavedCpuLimits
+            && (HasAnyCustomCpuLimits(tuning) || _customCpuLimitsAppliedInSession)
+            && tuning.HasFactoryDefaults
+            && tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(mode), out var factory)
+            && factory.CpuPl1Watts is int factoryPl1 and >= CpuPowerLimitConfiguration.MinPowerLimitWatts
+            && factory.CpuPl2Watts is int factoryPl2 and >= CpuPowerLimitConfiguration.MinPowerLimitWatts
+            && factory.TauSeconds is int factoryTau and >= 0)
+        {
+            applyCpuLimits = true;
+            restoreFactoryCpuLimits = true;
+            pl1 = factoryPl1;
+            pl2 = factoryPl2;
+            tau = Math.Clamp(factoryTau, 0, 449);
+        }
+
         int? gpuPowerCap = profile.GpuPowerCapWatts;
         if (!TrySwitchFirmwareMode(mode))
             return new(false, "Could not switch and confirm Acer mode.");
@@ -144,8 +177,11 @@ public partial class MainViewModel
         // potentially long driver transactions, even when the new cap is disabled.
         bool recheck = applyCpuLimits || HasActiveGpuPowerCap || (manageGpuPowerCap && gpuPowerCap.HasValue);
         return ExecuteRequestedTuning(new(mode,
-            profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
-            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: manageGpuPowerCap))
+            pl1, pl2, tau,
+            ApplyCpuLimits: applyCpuLimits,
+            RestoreMsrToStaticFloor: restoreFactoryCpuLimits,
+            GpuPowerCapWatts: gpuPowerCap,
+            ManageGpuPowerCap: manageGpuPowerCap))
             with { RecheckPowerMode = recheck };
     }
 
